@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import socket
+from pathlib import Path
+from typing import IO
 
-from .paths import ipc_socket
+from .paths import ipc_lock_file, ipc_socket
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +53,48 @@ def status(timeout: float = 2.0) -> dict | None:
     except json.JSONDecodeError:
         return None
     return data if isinstance(data, dict) and data.get("daemon") else None
+
+
+class InstanceLock:
+    """Единственный экземпляр демона: flock на файл в runtime-каталоге.
+
+    Проверка `status()` перед стартом неатомарна. Два автозапуска (user-юнит
+    systemd и .desktop из ~/.config/autostart) поднимались в одну миллисекунду,
+    оба проходили проверку — и в трее появлялись две иконки, а хоткей
+    регистрировался дважды. flock достаётся ровно одному процессу и снимается
+    ядром при любом завершении, включая SIGKILL.
+    """
+
+    def __init__(self, path: Path | None = None) -> None:
+        self._path = path
+        self._handle: IO[str] | None = None
+
+    def acquire(self) -> bool:
+        path = self._path or ipc_lock_file()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            handle = open(path, "a+", encoding="utf-8")  # noqa: SIM115 - живёт до release()
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                handle.close()
+                return False
+        except OSError as exc:
+            # Без XDG_RUNTIME_DIR локальный /tmp общий: чужой файл не наш.
+            # Блокировка тут недоступна, но запуск не запрещаем.
+            log.warning("lock: не удалось взять %s: %s", path, exc)
+            return True
+        self._handle = handle
+        return True
+
+    def release(self) -> None:
+        handle, self._handle = self._handle, None
+        if handle is None:
+            return
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        finally:
+            handle.close()
 
 
 def socket_exists() -> bool:

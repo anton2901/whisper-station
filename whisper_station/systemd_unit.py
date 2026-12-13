@@ -104,6 +104,28 @@ def disable() -> bool:
     return True
 
 
+def set_enabled(enabled: bool) -> bool:
+    """Включить или выключить установленный юнит, не запуская и не гася его.
+
+    `enable --now` поднял бы второй демон рядом с уже запущенным. Здесь меняется
+    только автозапуск: работающий процесс продолжает жить до выхода.
+    """
+    if not unit_path().exists():
+        return False
+    action = "enable" if enabled else "disable"
+    result = _systemctl(action, UNIT_NAME)
+    if result.returncode != 0:
+        log.warning(
+            "systemd: %s вернул %s: %s",
+            action,
+            result.returncode,
+            result.stderr.decode("utf-8", "replace").strip(),
+        )
+        return False
+    log.info("systemd: юнит %s", "включён" if enabled else "выключен")
+    return True
+
+
 def is_active() -> bool:
     return _systemctl("is-active", UNIT_NAME).returncode == 0
 

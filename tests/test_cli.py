@@ -45,6 +45,32 @@ class SendCommandTest(unittest.TestCase):
                 self.assertIsNone(cli.send_command("status"))
 
 
+class DaemonCommandTest(unittest.TestCase):
+    def test_quit_does_not_spawn_daemon(self) -> None:
+        """На чистой системе install.sh зовёт `quit` до установки зависимостей."""
+        handler = cli._daemon_command("quit", spawn=False)
+        with (
+            mock.patch.object(cli, "ensure_daemon") as ensure,
+            mock.patch.object(cli, "send_command", return_value=None),
+            mock.patch("builtins.print") as printed,
+        ):
+            code = handler(argparse.Namespace(), Config())
+        self.assertEqual(code, 0)
+        ensure.assert_not_called()
+        self.assertIn("не запущен", str(printed.call_args.args[0]))
+
+    def test_quit_uses_no_spawn_from_parser(self) -> None:
+        parser = cli.build_parser()
+        with (
+            mock.patch.object(cli, "ensure_daemon") as ensure,
+            mock.patch.object(cli, "send_command", return_value=None),
+            mock.patch("builtins.print"),
+        ):
+            code = parser.parse_args(["quit"]).func(argparse.Namespace(), Config())
+        self.assertEqual(code, 0)
+        ensure.assert_not_called()
+
+
 class TranscribeCommandTest(unittest.TestCase):
     def test_missing_file(self) -> None:
         args = argparse.Namespace(file="/не/существует.wav", language=None)
@@ -169,3 +195,32 @@ class ServerCommandTest(unittest.TestCase):
             )
         self.assertEqual(code, 1)
         self.assertIn("--yes", str(printed.call_args.args[0]))
+
+
+class AutostartCommandTest(unittest.TestCase):
+    def test_on_does_not_duplicate_systemd_unit(self) -> None:
+        from whisper_station import autostart, systemd_unit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / "autostart" / "whisper-station.desktop"
+            unit = Path(tmp) / "systemd" / "whisper-station.service"
+            unit.parent.mkdir(parents=True)
+            unit.write_text("[Unit]\n", encoding="utf-8")
+            with (
+                mock.patch.object(autostart, "autostart_file", return_value=desktop),
+                mock.patch.object(systemd_unit, "unit_path", return_value=unit),
+                mock.patch.object(systemd_unit, "is_enabled", return_value=True),
+                mock.patch("builtins.print") as printed,
+            ):
+                code = cli.cmd_autostart(argparse.Namespace(action="on"))
+        self.assertEqual(code, 0)
+        self.assertFalse(desktop.exists())
+        self.assertIn("systemd", str(printed.call_args.args[0]))
+
+    def test_status_reports_mechanism(self) -> None:
+        from whisper_station import autostart
+
+        with mock.patch.object(autostart, "mechanism", return_value=autostart.OFF):
+            with mock.patch("builtins.print") as printed:
+                self.assertEqual(cli.cmd_autostart(argparse.Namespace(action="status")), 0)
+        self.assertEqual(printed.call_args.args[0], autostart.OFF)

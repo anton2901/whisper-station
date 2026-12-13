@@ -1,4 +1,4 @@
-# Публикация 0.4.0 (CachyOS/Arch)
+# Публикация (CachyOS/Arch)
 
 Что публикуем: исходники на GitHub + собранный пакет Arch. Другие дистрибутивы,
 AUR и Flatpak — не в этом релизе.
@@ -6,17 +6,17 @@ AUR и Flatpak — не в этом релизе.
 ## 1. Перед публикацией
 
 ```sh
-make lint && make test            # 251 тест, линт чистый
+make lint && make test            # 265 тестов, линт чистый
 makepkg -f --nocheck              # пакет собирается из этой папки
 bin/whisper-station doctor        # на живой машине всё зелёное
 ./install.sh --dry-run            # план установки для нового пользователя
 ```
 
-- [ ] `CHANGELOG.md` содержит `## [0.4.0]`, версии в `pyproject.toml`, `PKGBUILD`
+- [ ] `CHANGELOG.md` содержит `## [0.4.2]`, версии в `pyproject.toml`, `PKGBUILD`
       и `whisper_station/__init__.py` совпадают (это проверяет `tests/test_version.py`).
 - [ ] Скриншоты свежие: `QT_QPA_PLATFORM=offscreen python3 tools/screenshots.py`.
 - [ ] `README.md` (английский) и `README.ru.md` описывают текущее поведение.
-- [ ] `PKGBUILD`: поле `url` заполнено адресом репозитория (сейчас пустое).
+- [x] `PKGBUILD`: поле `url` заполнено адресом репозитория.
 - [ ] В `README.md` / `README.ru.md` установка, модель и ограничения описывают текущее
       поведение.
 
@@ -46,8 +46,8 @@ Releases и нажать **Publish** — вписывать ничего не н
 Ручной путь, если Actions недоступны:
 
 ```sh
-git tag -a v0.4.1 -m "whisper-station 0.4.1"
-git push origin v0.4.1
+git tag -a v0.4.2 -m "whisper-station 0.4.2"
+git push origin v0.4.2
 ```
 
 Дальше: Releases → Draft a new release → выбрать тег → **Generate release notes** →

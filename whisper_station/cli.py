@@ -433,14 +433,24 @@ def cmd_log(args: argparse.Namespace) -> int:
 
 
 def cmd_autostart(args: argparse.Namespace) -> int:
-    if args.action == "on":
-        print(autostart_mod.enable())
+    if args.action == "status":
+        print(autostart_mod.mechanism())
         return 0
+    mechanism = autostart_mod.apply(args.action == "on")
     if args.action == "off":
-        autostart_mod.disable()
+        if mechanism == autostart_mod.OFF:
+            print("автозапуск выключен")
+            return 0
+        print(f"{APP_NAME}: автозапуск остался ({mechanism})", file=sys.stderr)
+        return 1
+    if mechanism == autostart_mod.SYSTEMD:
+        print("systemd: автозапуск через user-юнит, файл ~/.config/autostart не нужен")
         return 0
-    print("on" if autostart_mod.is_enabled() else "off")
-    return 0
+    if mechanism == autostart_mod.DESKTOP:
+        print(autostart_mod.autostart_file())
+        return 0
+    print(f"{APP_NAME}: не удалось включить автозапуск", file=sys.stderr)
+    return 1
 
 
 def cmd_service(args: argparse.Namespace, cfg: Config) -> int:
@@ -477,9 +487,12 @@ def build_parser() -> argparse.ArgumentParser:
         ("cancel", "отменить запись без вставки"),
         ("repaste", "вставить последний распознанный текст"),
         ("settings", "открыть настройки"),
-        ("quit", "завершить демон"),
     ):
         sub.add_parser(name, help=help_text).set_defaults(func=_daemon_command(name))
+    # quit не поднимает демон: на чистой системе это обрывало install.sh.
+    sub.add_parser("quit", help="завершить демон").set_defaults(
+        func=_daemon_command("quit", spawn=False)
+    )
 
     sub.add_parser("status", help="состояние демона и сервера").set_defaults(func=_status_command)
 
@@ -539,13 +552,19 @@ def _run_daemon() -> int:
     return run(load())
 
 
-def _daemon_command(name: str):
+def _daemon_command(name: str, *, spawn: bool = True):
+    """Обработчик команды демона. spawn=False — не поднимать демон ради команды."""
+
     def handler(_args: argparse.Namespace, _cfg: Config) -> int:
-        if not ensure_daemon():
+        if spawn and not ensure_daemon():
             print(f"{APP_NAME}: демон не запустился, смотрите {paths.log_file()}", file=sys.stderr)
             return 1
         reply = send_command(name)
         if reply is None:
+            if not spawn:
+                # Демона нет — останавливать нечего; для install.sh это успех.
+                print(f"{APP_NAME}: демон не запущен")
+                return 0
             print(f"{APP_NAME}: демон не ответил", file=sys.stderr)
             return 1
         if reply.startswith("error"):

@@ -176,9 +176,9 @@ class SettingsDialog(QDialog):
         self._hud_pin_top = QCheckBox("Держать HUD сверху по центру (правило KWin)", self)
         self._hud_pin_top.setChecked(cfg.hud_pin_top)
         self._autostart = QCheckBox("Запускать при входе в сессию", self)
-        # Состояние берём из файла автозапуска, а не из config.toml: его можно
-        # включить командой `whisper-station autostart on`, и тогда сохранение
-        # настроек не должно молча выключать автозапуск.
+        # Состояние берём из фактического автозапуска, а не из config.toml: его
+        # можно включить командой `whisper-station autostart on` или юнитом
+        # systemd, и тогда сохранение настроек не должно молча это выключать.
         self._autostart.setChecked(autostart_mod.is_enabled())
 
         self._words = QListWidget(self)

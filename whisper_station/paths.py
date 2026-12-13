@@ -58,6 +58,11 @@ def ipc_socket() -> Path:
     return runtime_dir() / f"{APP_NAME}.sock"
 
 
+def ipc_lock_file() -> Path:
+    """Файл блокировки единственного экземпляра демона."""
+    return runtime_dir() / f"{APP_NAME}.lock"
+
+
 def ydotoold_socket() -> Path:
     return runtime_dir() / f"{APP_NAME}-ydotoold.sock"
 

@@ -6,7 +6,7 @@ On-device dictation for KDE Plasma 6 on Wayland: a global hotkey → microphone 
 Whisper model → text into the active window. No cloud, no telemetry: the only network
 traffic is `127.0.0.1`.
 
-**Status:** 0.4.1, published as a **CachyOS/Arch + KDE Plasma 6 + Wayland** tool.
+**Status:** 0.4.2, published as a **CachyOS/Arch + KDE Plasma 6 + Wayland** tool.
 Other distributions and GNOME/Hyprland are untested; X11 is not supported.
 
 ![HUD while recording](docs/screenshot-hud.png)
@@ -170,7 +170,7 @@ changed there. A fallback for any session: bind a key to `whisper-station toggle
 ## Commands
 
 `toggle`, `start`, `stop`, `cancel`, `repaste`, `settings`, `status`, `transcribe FILE`,
-`doctor`, `config`, `log`, `autostart on|off`, `server install|status|start|uninstall`,
+`doctor`, `config`, `log`, `autostart on|off|status`, `server install|status|start|uninstall`,
 `model list|status|download|remove`, `systemd install|enable|disable|status`,
 `service status|start`, `quit`, `daemon`.
 
@@ -178,6 +178,8 @@ changed there. A fallback for any session: bind a key to `whisper-station toggle
 - `server install` sets up the server environment (venv + faster-whisper), `model download`
   fetches a model from HuggingFace; both ask for confirmation (`--yes`).
 - `systemd enable` runs the app through a user unit with restart; autostart is disabled then.
+- `autostart on` enables exactly one mechanism: the systemd user unit when installed,
+  otherwise `~/.config/autostart/whisper-station.desktop`. Two copies never start.
 - Recording limit: 5 minutes by default, 30 maximum (`[audio] max_seconds`).
 
 ## Limitations (honest)

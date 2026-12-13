@@ -5,7 +5,7 @@
 Локальная диктовка для KDE Plasma 6 на Wayland: глобальный хоткей → микрофон → локальная
 модель Whisper → текст в активном окне. Без облака и телеметрии: сеть только на `127.0.0.1`.
 
-**Статус:** 0.4.1, публикуется как инструмент для **CachyOS/Arch + KDE Plasma 6 + Wayland**.
+**Статус:** 0.4.2, публикуется как инструмент для **CachyOS/Arch + KDE Plasma 6 + Wayland**.
 Другие дистрибутивы и GNOME/Hyprland не проверялись; X11 не поддерживается.
 
 ![HUD во время записи](docs/screenshot-hud.png)
@@ -164,7 +164,7 @@ whisper-station model list|status|download|remove
 ## Команды
 
 `toggle`, `start`, `stop`, `cancel`, `repaste`, `settings`, `status`, `transcribe FILE`,
-`doctor`, `config`, `log`, `autostart on|off`, `server install|status|start|uninstall`,
+`doctor`, `config`, `log`, `autostart on|off|status`, `server install|status|start|uninstall`,
 `model list|status|download|remove`, `systemd install|enable|disable|status`,
 `service status|start`, `quit`, `daemon`.
 
@@ -172,6 +172,8 @@ whisper-station model list|status|download|remove
 - `server install` — окружение сервера (venv + faster-whisper), `model download` — модель
   из HuggingFace; обе команды спрашивают подтверждение (`--yes`).
 - `systemd enable` — запуск через user-юнит с автоперезапуском; autostart при этом отключается.
+- `autostart on` включает ровно один способ: если установлен user-юнит systemd — его,
+  иначе `~/.config/autostart/whisper-station.desktop`. Две копии одновременно не бывает.
 - Длительность записи: по умолчанию 5 минут, максимум 30 (`[audio] max_seconds`).
 
 ## Ограничения (честно)

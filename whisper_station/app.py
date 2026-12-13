@@ -50,6 +50,10 @@ STATE_TITLES = {
 }
 
 
+class StartupError(RuntimeError):
+    """Демон не смог занять свой IPC-сокет: заголовок для сообщения в stderr."""
+
+
 def wait_for_free_socket(timeout: float = 12.0) -> bool:
     """Дождаться полного выхода прежнего демона.
 
@@ -85,9 +89,14 @@ class WhisperDictate(QObject):
         self._settings_dialog: SettingsDialog | None = None
 
         self.hotkey = GlobalHotkey(self._on_hotkey_pressed, self._on_hotkey_released)
+        # Сокет занимаем до трея: без него демон неуправляем, а вторая иконка
+        # в трее и повторная регистрация хоткея только путают.
+        if not self._start_ipc():
+            raise StartupError(
+                f"не удалось слушать {paths.ipc_socket()}: {self._ipc.errorString()}"
+            )
         self._build_tray()
         self._wire()
-        self._start_ipc()
         self._sync_hud_rule()
         self._register_hotkey(force=False)
         QTimer.singleShot(400, self._check_server_async)
@@ -142,15 +151,16 @@ class WhisperDictate(QObject):
         self.notify_async.connect(self._notify)
 
     # --- IPC для CLI ----------------------------------------------------
-    def _start_ipc(self) -> None:
+    def _start_ipc(self) -> bool:
         self._ipc = QLocalServer(self)
         socket_path = paths.ipc_socket()
         QLocalServer.removeServer(str(socket_path))
         if not self._ipc.listen(str(socket_path)):
-            log.warning("ipc: не удалось слушать %s: %s", socket_path, self._ipc.errorString())
-        else:
-            log.info("ipc: слушаю %s", socket_path)
+            log.error("ipc: не удалось слушать %s: %s", socket_path, self._ipc.errorString())
+            return False
+        log.info("ipc: слушаю %s", socket_path)
         self._ipc.newConnection.connect(self._on_new_connection)
+        return True
 
     def _on_new_connection(self) -> None:
         while self._ipc.hasPendingConnections():
@@ -393,28 +403,45 @@ def run(cfg: Config, argv: list[str] | None = None) -> int:
     if ipc.status() is not None:
         print(f"{APP_NAME}: уже запущен", file=sys.stderr)
         return 0
-    if ipc.socket_exists() and not wait_for_free_socket():
+    # Проверка status() неатомарна: два автозапуска проходят её одновременно.
+    # Блокировку берём до окна, трея и регистрации хоткея.
+    lock = ipc.InstanceLock()
+    if not lock.acquire():
         print(f"{APP_NAME}: уже запущен", file=sys.stderr)
         return 0
+    try:
+        if ipc.socket_exists() and not wait_for_free_socket():
+            print(f"{APP_NAME}: уже запущен", file=sys.stderr)
+            return 0
 
-    app = QApplication(argv if argv is not None else sys.argv)
-    app.setApplicationName(APP_NAME)
-    app.setApplicationDisplayName(APP_TITLE)
-    app.setDesktopFileName(APP_NAME)
-    app.setWindowIcon(icons.app_icon())
-    app.setQuitOnLastWindowClosed(False)
+        # Прошлые версии могли включить оба механизма автозапуска сразу.
+        autostart_mod.reconcile()
 
-    if not QSystemTrayIcon.isSystemTrayAvailable():
-        log.error("app: системный трей недоступен — приложение не сможет работать")
-        print(f"{APP_NAME}: нет системного трея (StatusNotifierItem)", file=sys.stderr)
-        return 2
+        app = QApplication(argv if argv is not None else sys.argv)
+        app.setApplicationName(APP_NAME)
+        app.setApplicationDisplayName(APP_TITLE)
+        app.setDesktopFileName(APP_NAME)
+        app.setWindowIcon(icons.app_icon())
+        app.setQuitOnLastWindowClosed(False)
 
-    application = WhisperDictate(cfg)
-    for signum in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(signum, lambda *_: application.quit())
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            log.error("app: системный трей недоступен — приложение не сможет работать")
+            print(f"{APP_NAME}: нет системного трея (StatusNotifierItem)", file=sys.stderr)
+            return 2
 
-    heartbeat = QTimer()
-    heartbeat.timeout.connect(lambda: None)
-    heartbeat.start(250)
+        try:
+            application = WhisperDictate(cfg)
+        except StartupError as exc:
+            print(f"{APP_NAME}: {exc}", file=sys.stderr)
+            return 2
 
-    return app.exec()
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(signum, lambda *_: application.quit())
+
+        heartbeat = QTimer()
+        heartbeat.timeout.connect(lambda: None)
+        heartbeat.start(250)
+
+        return app.exec()
+    finally:
+        lock.release()
