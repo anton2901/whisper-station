@@ -4,7 +4,9 @@
 #   ./install.sh                 # всё по умолчанию: CUDA если есть, модель по устройству
 #   ./install.sh --cpu           # без CUDA, модель small
 #   ./install.sh --model small   # конкретная модель
-#   ./install.sh --dry-run       # только показать, что будет сделано
+#   ./install.sh --dry-run       # только показать план (macOS/Linux)
+#   ./install.sh --autostart     # включить автозапуск при обновлении
+#   ./install.sh --no-autostart  # сохранить текущее состояние автозапуска
 #
 # Скрипт идемпотентен: уже установленное пропускает.
 set -euo pipefail
@@ -13,7 +15,7 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPS=(pyside6 python-dbus python-gobject pipewire pipewire-audio wl-clipboard libnotify ydotool)
 CUDA=auto            # auto|yes|no
 MODEL=""             # пусто — выбрать по устройству
-AUTOSTART=yes
+AUTOSTART=auto
 DRY_RUN=no
 ASSUME_YES=no
 
@@ -36,16 +38,8 @@ say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[33m%s\033[0m\n' "$*"; }
 die() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
 
-run() {
-    if [ "$DRY_RUN" = yes ]; then
-        printf '   + %s\n' "$*"
-    else
-        "$@"
-    fi
-}
-
 usage() {
-    sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 0
 }
 
@@ -54,6 +48,7 @@ while [ $# -gt 0 ]; do
         --cuda) CUDA=yes ;;
         --cpu) CUDA=no ;;
         --model) MODEL="${2:?--model требует имя}"; shift ;;
+        --autostart) AUTOSTART=yes ;;
         --no-autostart) AUTOSTART=no ;;
         --dry-run) DRY_RUN=yes ;;
         -y|--yes) ASSUME_YES=yes ;;
@@ -62,6 +57,22 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+# План доступен и на macOS, без pacman, Python, Qt и вызовов приложения.
+if [ "$DRY_RUN" = yes ]; then
+    say "План установки: CUDA=$CUDA, модель=${MODEL:-auto}, автозапуск=$AUTOSTART"
+    printf '   Каталог: %s\n' "$REPO_DIR"
+    cat <<'EOF'
+   CachyOS/Arch: проверить и установить недостающие зависимости (pacman)
+   Собрать пакет из этой версии (makepkg), если версия пакета отличается
+   Остановить демон и установить пакет (pacman -U)
+   Проверить окружение faster-whisper и наличие модели, установить недостающее
+   Сохранить настройки и модели; восстановить активный user-юнит systemd
+   Настроить автозапуск при новой установке или с --autostart
+   Запустить whisper-station doctor
+EOF
+    exit 0
+fi
 
 # --- проверки окружения ------------------------------------------------
 [ "$(id -u)" -eq 0 ] && die "Не запускайте от root: пакет соберётся с root-правами."
@@ -97,75 +108,96 @@ if [ "$CUDA" = auto ]; then
         CUDA=no
     fi
 fi
-[ "$CUDA" = yes ] && [ "$MODEL" = "" ] && MODEL="large-v3-turbo"
-[ "$CUDA" = no ] && [ "$MODEL" = "" ] && MODEL="small"
+version=$(sed -n 's/^pkgver=//p' "$REPO_DIR/PKGBUILD")
+release=$(sed -n 's/^pkgrel=//p' "$REPO_DIR/PKGBUILD")
+installed=$(pacman -Q whisper-station 2>/dev/null | awk '{print $2}' || true)
+if [ "$AUTOSTART" = auto ] && [ -z "$installed" ]; then
+    AUTOSTART=yes
+fi
 
-say "План: CUDA=$CUDA, модель=$MODEL, автозапуск=$AUTOSTART, каталог=$REPO_DIR"
+say "План: CUDA=$CUDA, модель=${MODEL:-auto}, автозапуск=$AUTOSTART, каталог=$REPO_DIR"
 
 if [ -f "$HOME/.config/whisper-dictate/config.toml" ]; then
     warn "Найден старый конфиг ~/.config/whisper-dictate — настройки перенесутся из него."
     warn "Для чистого старта удалите: ~/.config/whisper-dictate ~/.config/whisper-station"
 fi
 
-# Старый демон держит сокет и работает старым кодом — перед обновлением гасим.
-say "Останавливаю запущенный экземпляр"
-run "$WS" quit
-
 # --- 1. зависимости -----------------------------------------------------
 say "Зависимости"
 missing=$(pacman -T "${DEPS[@]}" 2>/dev/null || true)
 if [ -n "$missing" ]; then
     # shellcheck disable=SC2086
-    run sudo pacman -S --needed --noconfirm $missing
+    sudo pacman -S --needed --noconfirm $missing
 else
     echo "   всё уже стоит"
 fi
 
 # --- 2. пакет -----------------------------------------------------------
 say "Пакет whisper-station"
-version=$(sed -n 's/^pkgver=//p' "$REPO_DIR/PKGBUILD")
-installed=$(pacman -Q whisper-station 2>/dev/null | awk '{print $2}' || true)
-if [ "$installed" = "$version-1" ]; then
+restart_systemd() {
+    systemctl --user start whisper-station.service
+}
+restore_unit=no
+if [ "$installed" = "$version-$release" ]; then
     echo "   уже установлен $installed"
 else
-    ( cd "$REPO_DIR" && run makepkg -f --nocheck )
-    pkg=$(ls -1t "$REPO_DIR"/whisper-station-"$version"-*.pkg.tar.zst | head -1)
-    run sudo pacman -U --noconfirm "$pkg"
+    ( cd "$REPO_DIR" && makepkg -f --nocheck )
+    pkg=$(cd "$REPO_DIR" && makepkg --packagelist)
+    [ -f "$pkg" ] || die "Пакет не найден: $pkg"
+    if command -v systemctl >/dev/null && systemctl --user is-active --quiet whisper-station.service; then
+        systemctl --user stop whisper-station.service
+        restore_unit=yes
+        trap restart_systemd EXIT
+    else
+        "$WS" quit
+    fi
+    sudo pacman -U --noconfirm "$pkg"
 fi
 
 # --- 3. окружение сервера ----------------------------------------------
 say "Окружение сервера (faster-whisper)"
 if [ "$("$WS" server status | json_field installed)" = "True" ]; then
     if [ "$CUDA" = yes ] && [ "$("$WS" server status | json_field cuda)" != "True" ]; then
-        run "$WS" server install --cuda
+        "$WS" server install --cuda
     else
         echo "   уже установлено"
     fi
 elif [ "$CUDA" = yes ]; then
-    run "$WS" server install --cuda
+    "$WS" server install --cuda
 else
-    run "$WS" server install
+    "$WS" server install
 fi
 
 # --- 4. модель ----------------------------------------------------------
+if [ -z "$MODEL" ]; then
+    if [ -n "$installed" ]; then
+        MODEL=$("$WS" model status | json_field configured)
+    elif [ "$CUDA" = yes ]; then
+        MODEL=large-v3-turbo
+    else
+        MODEL=small
+    fi
+fi
 say "Модель $MODEL"
 if model_installed; then
     echo "   уже скачана"
 else
-    run "$WS" model download --name "$MODEL" --yes
+    "$WS" model download --name "$MODEL" --yes
 fi
 
 # --- 5. автозапуск ------------------------------------------------------
 if [ "$AUTOSTART" = yes ]; then
     say "Автозапуск при входе"
-    run "$WS" autostart on
+    "$WS" autostart on
 fi
 
 # --- 6. проверка --------------------------------------------------------
 say "Проверка окружения"
-if [ "$DRY_RUN" = yes ]; then
-    echo "   + whisper-station doctor"
-elif ! "$WS" doctor; then
+if [ "$restore_unit" = yes ]; then
+    trap - EXIT
+    restart_systemd
+fi
+if ! "$WS" doctor; then
     warn "doctor нашёл замечания — смотрите вывод выше."
 fi
 

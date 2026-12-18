@@ -43,16 +43,18 @@
 ### Одной командой
 
 ```sh
-git clone <адрес репозитория> whisper-station
+git clone --branch v0.4.2 --single-branch https://github.com/anton2901/whisper-station.git whisper-station
 cd whisper-station
 ./install.sh
 ```
 
 Скрипт идемпотентен: ставит зависимости, собирает и устанавливает пакет, ставит окружение
 сервера (с CUDA, если есть NVIDIA), скачивает подходящую модель (`large-v3-turbo` для GPU,
-`small` для CPU), включает автозапуск и в конце запускает `doctor`. Ничего не меняя,
+`small` для CPU), включает автозапуск при первой установке и в конце запускает `doctor`. Ничего не меняя,
 посмотреть план: `./install.sh --dry-run`. Варианты: `--cpu`, `--model medium`,
-`--no-autostart`, `-y`.
+`--autostart`, `--no-autostart`, `-y`.
+
+Обновление и откат описаны в [инструкции по релизам](docs/RELEASE.md). Выберите опубликованный тег, настройки и модели останутся в пользовательских каталогах.
 
 ### Вручную
 

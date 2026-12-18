@@ -47,16 +47,18 @@ Check everything with one command: `bin/whisper-station doctor`.
 ### One command
 
 ```sh
-git clone <repository-url> whisper-station
+git clone --branch v0.4.2 --single-branch https://github.com/anton2901/whisper-station.git whisper-station
 cd whisper-station
 ./install.sh
 ```
 
 The script is idempotent: it installs the dependencies, builds and installs the package,
 sets up the server environment (with CUDA when an NVIDIA GPU is present), downloads the
-model that fits the device (`large-v3-turbo` for GPU, `small` for CPU), enables autostart
+model that fits the device (`large-v3-turbo` for GPU, `small` for CPU), enables autostart on first installation
 and finally runs `doctor`. Preview without touching anything: `./install.sh --dry-run`.
-Options: `--cpu`, `--model medium`, `--no-autostart`, `-y`.
+Options: `--cpu`, `--model medium`, `--autostart`, `--no-autostart`, `-y`.
+
+For updates and rollback, see [the release guide](docs/RELEASE.md). Select a published tag; keep the same user configuration and model directories.
 
 ### Manual
 

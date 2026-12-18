@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 # Запуск из репозитория без установки: bin/whisper-station [command]
 set -euo pipefail
-here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+source_path="${BASH_SOURCE[0]}"
+while [ -L "$source_path" ]; do
+    here="$(cd "$(dirname "$source_path")" && pwd)"
+    source_path="$(readlink "$source_path")"
+    case "$source_path" in
+        /*) ;;
+        *) source_path="$here/$source_path" ;;
+    esac
+done
+here="$(cd "$(dirname "$source_path")" && pwd)"
 export PYTHONPATH="$here/..${PYTHONPATH:+:$PYTHONPATH}"
 exec python3 -m whisper_station "$@"

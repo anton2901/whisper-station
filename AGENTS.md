@@ -34,3 +34,13 @@ makepkg -f    # сборка пакета (без установки)
 - Конфиг — только через `config.py`; путь `~/.config/whisper-station/config.toml`.
 - Диаграммы Archify — локально в `.archify/<type>-<slug>-<время>/`; в git они не входят
   (`.archify/`, `brand/` и `docs/HANDY-ANALYSIS.md` — внутренние материалы).
+
+## Релизы и установка
+
+- Разработка на macOS и Linux через `origin` (GitHub); перед работой `git pull --ff-only`.
+- `make release` из чистого дерева проверяет код, создаёт и отправляет тег `vX.Y.Z`.
+  GitHub Actions собирает пакет и черновик релиза; публикация вручную.
+- Установка на Arch/CachyOS из конкретного опубликованного тега через `./install.sh`.
+  `./install.sh --dry-run` показывает план на macOS и Linux.
+- Обновление/откат — чистый отдельный checkout выбранного тега, конфиг и модели
+  сохраняются. Подробности: `docs/RELEASE.md`.

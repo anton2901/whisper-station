@@ -52,7 +52,7 @@ jobs:
             echo "## Установка"
             echo
             echo '```sh'
-            echo "git clone https://github.com/${GITHUB_REPOSITORY}.git whisper-station"
+            echo "git clone --branch ${GITHUB_REF_NAME} --single-branch https://github.com/${GITHUB_REPOSITORY}.git whisper-station"
             echo "cd whisper-station && ./install.sh"
             echo '```'
           } >> release-notes.md
