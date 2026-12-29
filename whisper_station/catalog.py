@@ -1,8 +1,8 @@
-"""Каталог моделей Whisper, которые ставит whisper-station.
+"""Каталог моделей, которые ставит whisper-station.
 
-Модели — CT2-сборки из HuggingFace, их читает faster-whisper. Размер — сколько
-занимает каталог модели на диске, а не вес скачивания. Оценки сделаны для
-float16 на GPU; на CPU int8 модель занимает столько же, но считает медленнее.
+Whisper — CT2-сборки из HuggingFace, их читает faster-whisper. tinyasr — один
+INT4-бандл на несколько языков плюс Silero VAD и tinylid. Размер — сколько
+занимает каталог модели на диске, а не вес скачивания.
 """
 
 from __future__ import annotations
@@ -21,6 +21,9 @@ class ModelInfo:
     quality: int
     speed: str
     note: str
+    engine: str = "whisper"
+    # (путь в репозитории HuggingFace, имя файла в каталоге модели)
+    files: tuple[tuple[str, str], ...] = ()
 
     @property
     def size_gb(self) -> float:
@@ -89,7 +92,27 @@ CATALOG: tuple[ModelInfo, ...] = (
     ),
 )
 
-BY_NAME: dict[str, ModelInfo] = {info.name: info for info in CATALOG}
+# tinyasr: модель хранит несколько языков, но распознаёт ровно один за вызов.
+# Бандл en-ru-uk покрывает все языки, которые сейчас есть в настройках.
+TINYASR_CATALOG: tuple[ModelInfo, ...] = (
+    ModelInfo(
+        name="tinyasr-en-ru-uk",
+        repo="TelegramMessenger/TinyASR",
+        size_mb=40,
+        quality=4,
+        speed="быстро на CPU",
+        note="tinyasr: русский, английский, украинский; ~120 МБ RAM, без GPU",
+        engine="tinyasr",
+        files=(
+            ("models/en-ru-uk.tzf.gz", "model.tzf"),
+            ("models/silero_vad.onnx.gz", "silero_vad.onnx"),
+            ("models/tinylid.bin.gz", "tinylid.bin"),
+        ),
+    ),
+)
+
+ALL_CATALOG: tuple[ModelInfo, ...] = CATALOG + TINYASR_CATALOG
+BY_NAME: dict[str, ModelInfo] = {info.name: info for info in ALL_CATALOG}
 
 DEFAULT_MODEL = "large-v3-turbo"
 CPU_MODEL = "small"
@@ -100,12 +123,21 @@ def get(name: str) -> ModelInfo | None:
     return BY_NAME.get(name.strip())
 
 
-def names() -> tuple[str, ...]:
-    return tuple(info.name for info in CATALOG)
+def names(engine: str | None = None) -> tuple[str, ...]:
+    return tuple(info.name for info in for_engine(engine))
 
 
-def default_name(device: str = "auto") -> str:
+def for_engine(engine: str | None = None) -> tuple[ModelInfo, ...]:
+    """Модели одного движка (None — все)."""
+    if engine is None:
+        return ALL_CATALOG
+    return tuple(info for info in ALL_CATALOG if info.engine == engine)
+
+
+def default_name(device: str = "auto", engine: str = "whisper") -> str:
     """Что предложить по умолчанию: без GPU тяжёлая модель только мешает."""
+    if engine == "tinyasr":
+        return TINYASR_CATALOG[0].name
     if device == "cuda":
         return GPU_MODEL
     if device == "cpu":
@@ -136,4 +168,3 @@ def detect_device() -> str:
     if probe.returncode == 0 and b"GPU" in probe.stdout:
         return "cuda"
     return "cpu"
-

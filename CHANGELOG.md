@@ -4,6 +4,34 @@
 версии — по [SemVer](https://semver.org/lang/ru/). Проект до 1.0, поэтому
 ломающие изменения возможны в минорных версиях.
 
+## [0.5.0] — 2026-12-29
+
+### Добавлено
+
+- Второй движок распознавания — **tinyasr** (Rust, INT4, только CPU).
+  В настройках: «Модель распознавания → Движок»; в конфиге
+  `[model] engine = "whisper" | "tinyasr"`. Движок запускается отдельным
+  нативным сервером с тем же OpenAI-совместимым контрактом, поэтому
+  предпросмотр, вставка и обработка текста работают без изменений.
+- Модель `tinyasr-en-ru-uk` (~40 МБ): русский, английский и украинский языки,
+  Silero VAD и tinylid; `language = auto` определяет язык через tinylid.
+  Словарь передаётся как hotwords (`set_context_phrases`), с пост-коррекцией
+  `textproc.py` как вторым слоем.
+- Нативный сервер `whisper-station-tinyasr` собирается из вендоренного
+  tinyasr (зафиксированный коммит, Apache-2.0) в `native/tinyasr-server/`.
+  В пакет ставится `/usr/lib/whisper-station/tinyasr-server`; для запуска из
+  репозитория — `make tinyasr`.
+- `model list` показывает модели обоих движков; `model download --name
+  tinyasr-en-ru-uk --yes` скачивает и распаковывает только нужные файлы из
+  `TelegramMessenger/TinyASR`. `server status` и `doctor` сообщают движок и
+  наличие tinyasr-сервера.
+
+### Изменено
+
+- `PKGBUILD`: `makedepends=(rust)`, `arch=(x86_64 aarch64)`, сборка нативного
+  сервера; CI и релиз ставят rust и прогоняют `make test-native`.
+- `make tinyasr`, `make test-native`; `install.sh` ставит rust как build-зависимость.
+
 ## [0.4.2] — 2026-11-15
 
 ### Исправлено

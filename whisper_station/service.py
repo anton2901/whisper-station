@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import models, server_env
+from . import models, server_env, tinyasr
 from .config import Config, find_server_command
 from .stt import ServerUnavailable
 
@@ -40,6 +40,7 @@ class ServerStatus:
     pid: int | None = None
     error: str | None = None
     note: str | None = None
+    engine: str | None = None
 
     def describe(self) -> str:
         if not self.ok:
@@ -78,7 +79,8 @@ def health(url: str, timeout: float = HEALTH_TIMEOUT) -> ServerStatus:
             error=f"{state or 'нет статуса'}: {detail}",
         )
     note = str(data["fallback"]) if data.get("fallback") else None
-    return ServerStatus(ok=True, device=device, model=model, pid=pid, note=note)
+    engine = str(data["engine"]) if data.get("engine") else None
+    return ServerStatus(ok=True, device=device, model=model, pid=pid, note=note, engine=engine)
 
 
 def cuda_library_dirs() -> list[str]:
@@ -133,6 +135,8 @@ class ServerManager:
 
     # --- что и как запускать -------------------------------------------
     def builtin_ready(self) -> bool:
+        if self.cfg.model_engine == "tinyasr":
+            return tinyasr.is_installed()
         return server_env.is_installed()
 
     def plan(self) -> SpawnPlan | None:
@@ -146,6 +150,25 @@ class ServerManager:
                 env={"WHISPER_PARENT_PID": str(os.getpid())},
                 cwd=_cwd_for(argv[0]),
                 description="своя команда",
+            )
+        if self.cfg.model_engine == "tinyasr":
+            binary = tinyasr.binary_path()
+            if binary is None:
+                return None
+            host, port = _url_parts(self.cfg.server_url)
+            env = {
+                "WHISPER_PARENT_PID": str(os.getpid()),
+                "WHISPER_HOST": host,
+                "WHISPER_PORT": str(port),
+                "WHISPER_MODEL": self.cfg.model_name,
+                "WHISPER_THREADS": str(self.cfg.model_threads),
+                "WHISPER_MODELS_DIR": str(models.models_dir()),
+            }
+            return SpawnPlan(
+                argv=[str(binary)],
+                env=env,
+                cwd=_cwd_for(str(binary)),
+                description="встроенный сервер tinyasr",
             )
         if self.builtin_ready():
             host, port = _url_parts(self.cfg.server_url)
@@ -195,6 +218,8 @@ class ServerManager:
     def spawn(self) -> None:
         plan = self.plan()
         if plan is None:
+            if self.cfg.model_engine == "tinyasr" and not tinyasr.is_installed():
+                raise ServerUnavailable(tinyasr.install_hint())
             raise ServerUnavailable(
                 "Нет сервера распознавания: выполните `whisper-station server install` "
                 "или укажите команду запуска в настройках."
@@ -248,6 +273,15 @@ class ServerManager:
         """Дождаться живого сервера, при необходимости запустив свой."""
         status = health(self.cfg.server_url)
         if status.ok:
+            if (
+                status.engine
+                and status.engine != self.cfg.model_engine
+            ):
+                raise ServerUnavailable(
+                    f"На {self.cfg.server_url} уже работает сервер движка {status.engine} "
+                    f"(модель {status.model or '?'}), а выбран {self.cfg.model_engine}. "
+                    "Остановите чужой сервер или укажите другой server_url."
+                )
             log.info("server: использую уже запущенный (%s)", status.describe())
             return status
         explicit = self._explicit_error(status)

@@ -20,9 +20,11 @@ The project is small: fork, branch, pull request. Before a PR run
 
 ```sh
 make run        # daemon from the repository
-make test       # unittest, no external packages
-make lint       # mini-linter (syntax, line length, imports, print)
-make doctor     # environment: hotkey, insertion, server, model
+make test        # unittest, no external packages
+make test-native # tinyasr server tests (cargo)
+make tinyasr     # build the tinyasr server for running from the repository
+make lint        # mini-linter (syntax, line length, imports, print)
+make doctor      # environment: hotkey, insertion, server, model
 ```
 
 Verify behaviour on a live KDE session: hotkey, HUD, Esc, insertion into a normal window
@@ -42,5 +44,6 @@ and into a terminal.
 | a new model in the catalog | `whisper_station/catalog.py` (name, HF repository, size) |
 | a new setting | `whisper_station/config.py` (field + `SECTIONS` + `COMMENTS` + validation) |
 | insertion behaviour | `whisper_station/inject.py` + `tests/test_inject.py` |
-| server/endpoints | `whisper_station/server/` + `tests/test_server.py` |
+| Whisper server | `whisper_station/server/` + `tests/test_server.py` |
+| tinyasr server | `native/tinyasr-server/` + `tests/test_tinyasr.py`, `tests/test_service.py` |
 | documentation | `docs/`, one screen per document |

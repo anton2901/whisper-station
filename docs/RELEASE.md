@@ -8,8 +8,8 @@ GitHub — источник исходников и пакетов. Разраб
 
 1. Поднять версию в `pyproject.toml`, `PKGBUILD`, `whisper_station/__init__.py`,
    добавить раздел `## [X.Y.Z]` в `CHANGELOG.md`, обновить примеры тега в README.
-2. Проверить `make lint && make test`, на Arch — `makepkg -f --nocheck`,
-   `./install.sh --dry-run` и `whisper-station doctor` в графической сессии.
+2. Проверить `make lint && make test && make test-native`, на Arch — `makepkg -f --nocheck`
+   (нужен `rust`), `./install.sh --dry-run` и `whisper-station doctor` в графической сессии.
 3. Закоммитить изменения и отправить их на GitHub. Из чистого дерева выполнить
    `make release`: тег запускает Actions, сборку пакета и создание черновика.
 4. Проверить черновик GitHub Release и опубликовать его вручную (Publish).
@@ -20,13 +20,13 @@ GitHub — источник исходников и пакетов. Разраб
 Пример первого запуска и последующего обновления (заменить тег на нужный):
 
 ```sh
-git clone --branch v0.4.2 --single-branch https://github.com/anton2901/whisper-station.git ws-install
+git clone --branch v0.5.0 --single-branch https://github.com/anton2901/whisper-station.git ws-install
 cd ws-install
 ./install.sh --dry-run
 ./install.sh
 # При следующем обновлении:
 test -z "$(git status --porcelain)" && git fetch origin --tags && \
-    git checkout --detach v0.4.3 && ./install.sh --dry-run && ./install.sh
+    git checkout --detach v0.5.1 && ./install.sh --dry-run && ./install.sh
 whisper-station doctor
 ```
 
@@ -43,7 +43,7 @@ whisper-station doctor
 
 ```sh
 test -z "$(git status --porcelain)" && git fetch origin --tags && \
-    git checkout --detach v0.4.2 && ./install.sh --no-autostart
+    git checkout --detach v0.5.0 && ./install.sh --no-autostart
 whisper-station doctor
 ```
 

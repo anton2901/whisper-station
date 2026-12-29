@@ -57,6 +57,15 @@ class HealthTest(unittest.TestCase):
         self.assertTrue(status.ok)
         self.assertEqual(status.device, "cuda")
         self.assertEqual(status.pid, 1)
+        self.assertIsNone(status.engine)
+
+    def test_engine_is_parsed(self) -> None:
+        _HealthHandler.payload = {
+            "status": "ok", "model": "tinyasr-en-ru-uk", "device": "cpu",
+            "engine": "tinyasr",
+        }
+        status = health(self.url)
+        self.assertEqual(status.engine, "tinyasr")
 
     def test_not_ok_status(self) -> None:
         _HealthHandler.payload = {"status": "loading", "error": "загружаюсь"}
@@ -131,6 +140,20 @@ class ServerManagerTest(unittest.TestCase):
             manager.stop_owned()
         env = captured.get("env") or {}
         self.assertEqual(env.get("WHISPER_PARENT_PID"), str(os.getpid()))
+
+    def test_engine_mismatch_is_not_reused(self) -> None:
+        cfg = Config(model_engine="tinyasr", model_name="tinyasr-en-ru-uk")
+        manager = ServerManager(cfg)
+        foreign = ServerStatus(
+            ok=True, device="cuda", model="large-v3-turbo", engine="whisper"
+        )
+        with mock.patch.object(service, "health", return_value=foreign):
+            with mock.patch.object(manager, "spawn") as spawn:
+                with self.assertRaises(ServerUnavailable) as ctx:
+                    manager.ensure(timeout=5)
+        spawn.assert_not_called()
+        self.assertIn("whisper", str(ctx.exception))
+        self.assertIn("tinyasr", str(ctx.exception))
 
     def test_explicit_server_error_raises_at_once(self) -> None:
         cfg = Config(server_url="http://127.0.0.1:9")
@@ -273,6 +296,50 @@ class SpawnPlanTest(unittest.TestCase):
         env = captured.get("env") or {}
         self.assertEqual(env.get("WHISPER_MODEL"), "base")
         self.assertEqual(captured["argv"][1:], ["-m", "whisper_station.server"])
+
+    def test_tinyasr_plan(self) -> None:
+        from pathlib import Path
+
+        cfg = Config(
+            model_engine="tinyasr",
+            model_name="tinyasr-en-ru-uk",
+            model_threads=3,
+            model_device="cuda",
+            server_url="http://127.0.0.1:9997",
+        )
+        binary = Path("/opt/whisper-station/tinyasr-server")
+        with (
+            mock.patch.object(service.tinyasr, "is_installed", return_value=True),
+            mock.patch.object(service.tinyasr, "binary_path", return_value=binary),
+            mock.patch.object(service.server_env, "is_installed", return_value=True),
+        ):
+            manager = ServerManager(cfg)
+            self.assertTrue(manager.builtin_ready())
+            plan = manager.plan()
+        assert plan is not None
+        self.assertEqual(plan.argv, [str(binary)])
+        self.assertEqual(plan.env["WHISPER_MODEL"], "tinyasr-en-ru-uk")
+        self.assertEqual(plan.env["WHISPER_THREADS"], "3")
+        self.assertEqual(plan.env["WHISPER_PORT"], "9997")
+        self.assertEqual(plan.env["WHISPER_PARENT_PID"], str(os.getpid()))
+        self.assertNotIn("WHISPER_DEVICE", plan.env)
+        self.assertNotIn("PYTHONPATH", plan.env)
+        self.assertEqual(plan.description, "встроенный сервер tinyasr")
+
+    def test_tinyasr_missing_binary_does_not_fall_back_to_whisper(self) -> None:
+        cfg = Config(model_engine="tinyasr", model_name="tinyasr-en-ru-uk")
+        with (
+            mock.patch.object(service.tinyasr, "is_installed", return_value=False),
+            mock.patch.object(service.tinyasr, "binary_path", return_value=None),
+            mock.patch.object(service.server_env, "is_installed", return_value=True),
+            mock.patch.object(service, "find_server_command", return_value="/opt/run.sh"),
+        ):
+            manager = ServerManager(cfg)
+            self.assertFalse(manager.builtin_ready())
+            self.assertIsNone(manager.plan())
+            with self.assertRaises(ServerUnavailable) as ctx:
+                manager.spawn()
+        self.assertIn("make tinyasr", str(ctx.exception))
 
 
 if __name__ == "__main__":

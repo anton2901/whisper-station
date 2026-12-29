@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 SERVER_FIELDS = (
     "server_url",
     "server_command",
+    "model_engine",
     "model_name",
     "model_device",
     "model_compute",
@@ -215,6 +216,7 @@ class WhisperDictate(QObject):
             "hotkey_active": self.hotkey.active,
             "server": {
                 "ok": server.ok,
+                "engine": self.cfg.model_engine,
                 "model": server.model,
                 "device": server.device,
                 "error": server.error,

@@ -2,6 +2,22 @@
 
 Формат: дата — решение — почему — чем платим.
 
+## 2026-12-29 — tinyasr отдельным нативным сервером
+
+tinyasr — Rust-библиотека с C API и моделями INT4 для CPU. В Qt-процесс её не
+загружаем: `panic = "abort"` и нативные сбои уронили бы приложение. Оформлен
+отдельный бинарник `native/tinyasr-server`, который повторяет контракт встроенного
+Python-сервера (`/health`, `/v1/models`, `/v1/audio/transcriptions`). Приложение
+выбирает движок `[model] engine = "whisper" | "tinyasr"`; `ServerManager` запускает
+тот или другой сервер, поэтому HUD, предпросмотр, словарь и вставка остаются общими.
+tinyasr вендорен в `third_party/tinyasr` на закреплённом коммите: сборка пакета не
+зависит от сети и не ломается при обновлении upstream. Модель `tinyasr-en-ru-uk`
+качается из HuggingFace по явной команде, как и Whisper; `tinylid` нужен для `auto`,
+VAD — для всех режимов. Словарь уходит в tinyasr как hotwords (`set_context_phrases`),
+а не как `initial_prompt`.
+**Платим:** второй нативный бинарник и `rust` в build-зависимостях; на GPU движок
+CPU-only, поэтому Whisper остаётся вариантом по умолчанию.
+
 ## 2026-11-07 — PySide6 вместо GTK4/PyGObject
 
 Трей на GTK требует `libayatana-appindicator` (typelib не установлен), а Qt даёт

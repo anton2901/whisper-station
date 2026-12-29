@@ -11,6 +11,7 @@ from whisper_station.config import Config
 class ServerSettingsTest(unittest.TestCase):
     def test_model_change_restarts(self) -> None:
         self.assertTrue(server_settings_changed(Config(), Config(model_name="small")))
+        self.assertTrue(server_settings_changed(Config(), Config(model_engine="tinyasr")))
         self.assertTrue(server_settings_changed(Config(), Config(model_device="cpu")))
         self.assertTrue(server_settings_changed(Config(), Config(model_compute="int8")))
         self.assertTrue(server_settings_changed(Config(), Config(model_threads=4)))

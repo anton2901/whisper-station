@@ -124,6 +124,8 @@ class ModelCommandTest(unittest.TestCase):
         text = "\n".join(str(call.args[0]) for call in printed.call_args_list if call.args)
         self.assertIn("large-v3-turbo", text)
         self.assertIn("small", text)
+        self.assertIn("tinyasr-en-ru-uk", text)
+        self.assertIn("tinyasr:", text)
 
     def test_download_needs_yes(self) -> None:
         with mock.patch("builtins.print"):
@@ -139,6 +141,21 @@ class ModelCommandTest(unittest.TestCase):
                 argparse.Namespace(action="download", name="huge-v9", repo=None, yes=True),
                 Config(),
             )
+        self.assertEqual(code, 1)
+
+    def test_tinyasr_repo_override_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict("os.environ", {"WHISPER_STATION_MODELS": tmp}):
+                with mock.patch("builtins.print"):
+                    code = cli.cmd_model(
+                        argparse.Namespace(
+                            action="download",
+                            name="tinyasr-en-ru-uk",
+                            repo="owner/repo",
+                            yes=True,
+                        ),
+                        Config(model_engine="tinyasr", model_name="tinyasr-en-ru-uk"),
+                    )
         self.assertEqual(code, 1)
 
     def test_download_calls_models(self) -> None:
@@ -171,6 +188,23 @@ class ServerCommandTest(unittest.TestCase):
         self.assertEqual(code, 0)
         payload = printed.call_args.args[0]
         self.assertIn('"installed": false', payload)
+
+    def test_status_reports_engine(self) -> None:
+        from whisper_station import server_env, tinyasr
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict("os.environ", {"XDG_DATA_HOME": tmp}):
+                with mock.patch.object(server_env, "is_installed", return_value=False):
+                    with mock.patch.object(tinyasr, "is_installed", return_value=True):
+                        with mock.patch("builtins.print") as printed:
+                            code = cli.cmd_server(
+                                argparse.Namespace(action="status"),
+                                Config(model_engine="tinyasr"),
+                            )
+        self.assertEqual(code, 0)
+        payload = printed.call_args.args[0]
+        self.assertIn('"engine": "tinyasr"', payload)
+        self.assertIn('"tinyasr": true', payload)
 
     def test_install_reports_existing(self) -> None:
         from whisper_station import server_env

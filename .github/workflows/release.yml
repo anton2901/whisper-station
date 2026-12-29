@@ -23,12 +23,12 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             git github-cli python pyside6 python-dbus python-gobject \
-            pipewire pipewire-audio wl-clipboard libnotify libpulse
+            pipewire pipewire-audio wl-clipboard libnotify libpulse rust
 
       - uses: actions/checkout@v4
 
       - name: Линт и тесты
-        run: make lint && make test
+        run: make lint && make test && make test-native
 
       - name: Сборка пакета
         run: |

@@ -1,4 +1,4 @@
-"""Модели Whisper: каталог, наличие на диске и скачивание.
+"""Модели распознавания: каталог, наличие на диске и скачивание.
 
 Модели хранятся одним каталогом на приложение (`~/.local/share/whisper-station/
 models/<имя>`); встроенный сервер читает их оттуда, а не из чужого окружения.
@@ -50,13 +50,19 @@ def repo_of(name: str) -> str:
     return info.repo
 
 
-def is_installed(name: str) -> bool:
-    path = model_path(name)
+def _installed_in(path: Path, name: str) -> bool:
+    info = catalog.get(name)
+    if info is not None and info.engine == "tinyasr":
+        return all((path / local).is_file() for _remote, local in info.files)
     return (path / "model.bin").is_file()
 
 
+def is_installed(name: str) -> bool:
+    return _installed_in(model_path(name), name)
+
+
 def installed_names() -> tuple[str, ...]:
-    return tuple(info.name for info in catalog.CATALOG if is_installed(info.name))
+    return tuple(info.name for info in catalog.ALL_CATALOG if is_installed(info.name))
 
 
 def dir_size(path: Path) -> int:
@@ -140,10 +146,41 @@ def python_with_hub() -> Path | None:
     return None
 
 
-def download_script(repo: str, target: Path) -> str:
+def download_script(
+    repo: str,
+    target: Path,
+    files: tuple[tuple[str, str], ...] = (),
+) -> str:
+    """Скрипт для интерпретатора с huggingface_hub.
+
+    Без `files` скачивается весь репозиторий (Whisper). С `files` качаются
+    только перечисленные пути и сразу распаковываются в каталог модели:
+    `${repo}/models/en-ru-uk.tzf.gz` → `model.tzf`.
+    """
+    if not files:
+        return (
+            "from huggingface_hub import snapshot_download\n"
+            f"snapshot_download(repo_id={repo!r}, local_dir={str(target)!r})\n"
+        )
+    paths = [remote for remote, _local in files]
+    pairs = repr(files)
     return (
+        "from pathlib import Path\n"
+        "import gzip\n"
+        "import shutil\n"
         "from huggingface_hub import snapshot_download\n"
-        f"snapshot_download(repo_id={repo!r}, local_dir={str(target)!r})\n"
+        f"target = Path({str(target)!r})\n"
+        f"snapshot_download(repo_id={repo!r}, local_dir=str(target), allow_patterns={paths!r})\n"
+        f"for remote, local in {pairs}:\n"
+        "    source = target / remote\n"
+        "    destination = target / local\n"
+        "    with gzip.open(source, 'rb') as reader, open(destination, 'wb') as writer:\n"
+        "        shutil.copyfileobj(reader, writer)\n"
+        "    source.unlink()\n"
+        "    parent = source.parent\n"
+        "    while parent != target and not any(parent.iterdir()):\n"
+        "        parent.rmdir()\n"
+        "        parent = parent.parent\n"
     )
 
 
@@ -201,13 +238,19 @@ def download(
     destination = target or model_path(name)
     destination.mkdir(parents=True, exist_ok=True)
     log.info("models: качаю %s (%s) в %s через %s", name, repo, destination, python)
-    code = _run_download([str(python), "-c", download_script(repo, destination)], cancel)
+    info = catalog.get(name)
+    files = info.files if info is not None and info.engine == "tinyasr" else ()
+    code = _run_download([str(python), "-c", download_script(repo, destination, files)], cancel)
     if code != 0:
         raise ModelError(f"Загрузка {name} завершилась с кодом {code}")
-    if not is_installed(name):
+    if not _installed_in(destination, name):
+        expected = (
+            destination / "model.tzf"
+            if info is not None and info.engine == "tinyasr"
+            else destination / "model.bin"
+        )
         raise ModelError(
-            f"Загрузка {name} прошла, но {destination / 'model.bin'} не появился: "
-            "проверьте вывод выше"
+            f"Загрузка {name} прошла, но {expected} не появился: проверьте вывод выше"
         )
     log.info("models: готово, %s занимает %.0f МБ", name, dir_size(destination) / 1024**2)
     return code

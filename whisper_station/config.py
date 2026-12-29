@@ -13,11 +13,17 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from . import catalog
 from .paths import config_file, legacy_config_file
 
 log = logging.getLogger(__name__)
 
 DEFAULT_HOTKEY = "Meta+Alt+D"
+DEFAULT_SERVER_URL = "http://127.0.0.1:8765"
+# tinyasr по умолчанию на отдельном порту: на 8765 может уже работать общий
+# Whisper-сервер (например, сервис DSH), и переключать движок без конфликта
+# портов иначе не получится.
+TINYASR_SERVER_URL = "http://127.0.0.1:8766"
 # Потолок записи: 30 минут. Сервер принимает до 64 МБ (~34 мин PCM16 16 кГц),
 # а в памяти это ~58 МБ — с запасом.
 MAX_RECORD_SECONDS = 1800.0
@@ -31,6 +37,8 @@ HOTKEY_MODES = ("toggle", "press")
 AUDIO_BACKENDS = ("auto", "parec", "pw-record")
 LANGUAGES = ("ru", "en", "auto")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+# Движок распознавания: Whisper (faster-whisper, GPU/CPU) или tinyasr (CPU, лёгкий).
+MODEL_ENGINES = ("whisper", "tinyasr")
 # Модель и устройство: приложение передаёт их своему серверу через окружение.
 MODEL_DEVICES = ("auto", "cuda", "cpu")
 MODEL_COMPUTE = ("auto", "float16", "int8", "int8_float16", "float32")
@@ -48,6 +56,7 @@ SECTIONS: dict[str, dict[str, str]] = {
         "server_autostart": "server_autostart",
     },
     "model": {
+        "engine": "model_engine",
         "name": "model_name",
         "device": "model_device",
         "compute": "model_compute",
@@ -96,6 +105,7 @@ COMMENTS = {
         "server_autostart": "поднимать сервер самому, если он не отвечает",
     },
     "model": {
+        "engine": "whisper (faster-whisper) или tinyasr (CPU, лёгкая модель)",
         "name": "модель для своего сервера: tiny, base, small, medium, large-v3-turbo, large-v3",
         "device": "auto (CUDA, если видна), cuda или cpu",
         "compute": "auto, float16 (GPU), int8 (CPU), int8_float16, float32",
@@ -144,9 +154,10 @@ class Config:
     hotkey_mode: str = "toggle"
     preview_live: bool = True
     language: str = "ru"
-    server_url: str = "http://127.0.0.1:8765"
+    server_url: str = DEFAULT_SERVER_URL
     server_command: str = ""
     server_autostart: bool = True
+    model_engine: str = "whisper"
     model_name: str = DEFAULT_MODEL
     model_device: str = "auto"
     model_compute: str = "auto"
@@ -276,6 +287,23 @@ def _validate(cfg: Config) -> Config:
     if not cfg.model_name.strip():
         log.warning("config: пустое имя модели, беру %s", DEFAULT_MODEL)
         changes["model_name"] = DEFAULT_MODEL
+    if cfg.model_engine not in MODEL_ENGINES:
+        log.warning("config: неизвестный движок %r, беру whisper", cfg.model_engine)
+        changes["model_engine"] = "whisper"
+    info = catalog.get(cfg.model_name)
+    if cfg.model_engine == "tinyasr" and (info is None or info.engine != "tinyasr"):
+        fallback = catalog.default_name(cfg.model_device, "tinyasr")
+        log.warning(
+            "config: модель %r не относится к tinyasr, беру %s", cfg.model_name, fallback
+        )
+        changes["model_name"] = fallback
+    elif cfg.model_engine == "whisper" and info is not None and info.engine != "whisper":
+        device = cfg.model_device if cfg.model_device in MODEL_DEVICES else "auto"
+        fallback = catalog.default_name(device, "whisper")
+        log.warning(
+            "config: модель %r не относится к Whisper, беру %s", cfg.model_name, fallback
+        )
+        changes["model_name"] = fallback
     if cfg.model_device not in MODEL_DEVICES:
         log.warning("config: неизвестное устройство %r, беру auto", cfg.model_device)
         changes["model_device"] = "auto"
@@ -292,10 +320,14 @@ def _validate(cfg: Config) -> Config:
         changes["log_level"] = cfg.log_level.upper()
     if not is_loopback_url(cfg.server_url):
         log.warning(
-            "config: server_url %r не локальный, возвращаю 127.0.0.1:8765",
+            "config: server_url %r не локальный, возвращаю %s",
             cfg.server_url,
+            DEFAULT_SERVER_URL,
         )
-        changes["server_url"] = "http://127.0.0.1:8765"
+        changes["server_url"] = DEFAULT_SERVER_URL
+    elif cfg.model_engine == "tinyasr" and cfg.server_url == DEFAULT_SERVER_URL:
+        log.info("config: для tinyasr беру отдельный порт %s", TINYASR_SERVER_URL)
+        changes["server_url"] = TINYASR_SERVER_URL
     if cfg.min_seconds <= 0:
         changes["min_seconds"] = 0.35
     if cfg.max_seconds <= cfg.min_seconds:

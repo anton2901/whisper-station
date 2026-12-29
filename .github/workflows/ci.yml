@@ -18,7 +18,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             git python pyside6 python-dbus python-gobject \
-            pipewire pipewire-audio wl-clipboard libnotify libpulse
+            pipewire pipewire-audio wl-clipboard libnotify libpulse rust
 
       - uses: actions/checkout@v4
 
@@ -37,6 +37,9 @@ jobs:
               | head -30 | while IFS= read -r line; do echo "::error::$line"; done
           fi
           exit $code
+
+      - name: Тесты нативного сервера
+        run: make test-native
 
       - name: Сборка пакета (без установки)
         run: |

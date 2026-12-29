@@ -110,6 +110,7 @@ def cmd_status(cfg: Config) -> int:
                 "daemon": False,
                 "server": {
                     "ok": status.ok,
+                    "engine": status.engine or cfg.model_engine,
                     "model": status.model,
                     "device": status.device,
                     "error": status.error,
@@ -126,7 +127,7 @@ def cmd_status(cfg: Config) -> int:
 
 
 def cmd_doctor(cfg: Config) -> int:
-    from . import catalog, models, server_env
+    from . import catalog, models, server_env, tinyasr
     from .hotkey import kglobalaccel_available, shortcut_to_int
     from .inject import check_environment
     from .textproc import describe_rules
@@ -137,10 +138,27 @@ def cmd_doctor(cfg: Config) -> int:
     manager = ServerManager(cfg)
     command = manager.command()
     kga = kglobalaccel_available()
-    env_ok = server_env.is_installed()
+    if cfg.model_engine == "tinyasr":
+        env_ok = tinyasr.is_installed()
+        env_text = "tinyasr-сервер" if env_ok else tinyasr.install_hint()
+        device_text = "CPU (tinyasr)"
+    else:
+        env_ok = server_env.is_installed()
+        env_text = (
+            "faster-whisper " + (server_env.faster_whisper_version() or "?")
+            if env_ok
+            else "не установлено — whisper-station server install"
+        )
+        device_text = f"в конфиге {cfg.model_device}, детект {catalog.detect_device()}"
     model_ok = models.is_installed(cfg.model_name)
     server_ok = server.ok
     server_text = server.describe()
+    if server.ok and server.engine and server.engine != cfg.model_engine:
+        server_ok = False
+        server_text = (
+            f"на порту сервер движка {server.engine} ({server.model or '?'}), "
+            f"а выбран {cfg.model_engine}"
+        )
     if not server.ok:
         if str(server.error or "").startswith("error:"):
             server_text = str(server.error)
@@ -161,15 +179,9 @@ def cmd_doctor(cfg: Config) -> int:
         ),
         ("kglobalaccel", "есть" if kga else "нет", kga),
         ("сервер", server_text, server_ok),
-        ("устройство", f"в конфиге {cfg.model_device}, детект {catalog.detect_device()}", True),
+        ("устройство", device_text, True),
         ("команда сервера", command or "не найдена", bool(command)),
-        (
-            "окружение",
-            "faster-whisper " + (server_env.faster_whisper_version() or "?")
-            if env_ok
-            else "не установлено — whisper-station server install",
-            env_ok or server.ok or bool(command),
-        ),
+        ("окружение", env_text, env_ok or server.ok or bool(command)),
         (
             "модель",
             _model_row_text(cfg.model_name, model_ok, server),
@@ -230,19 +242,26 @@ def cmd_config(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_model(args: argparse.Namespace, cfg: Config) -> int:
-    from . import catalog, models, server_env
+    from . import catalog, models, server_env, tinyasr
 
     if args.action == "list":
         installed = set(models.installed_names())
-        for info in catalog.CATALOG:
-            mark = "✓" if info.name in installed else " "
-            current = "*" if info.name == cfg.model_name else " "
-            print(f"{mark}{current} {info.describe()}")
+        for engine in ("whisper", "tinyasr"):
+            print(f"{engine}:")
+            for info in catalog.for_engine(engine):
+                mark = "✓" if info.name in installed else " "
+                current = "*" if info.name == cfg.model_name else " "
+                print(f"  {mark}{current} {info.describe()}")
         print()
         print(f"каталог: {models.models_dir()}")
-        print(f"в конфиге: {cfg.model_name}, устройство: {cfg.model_device}")
-        if not server_env.is_installed():
+        print(
+            f"в конфиге: {cfg.model_engine}/{cfg.model_name}, "
+            f"устройство: {cfg.model_device}"
+        )
+        if cfg.model_engine == "whisper" and not server_env.is_installed():
             print("сервер не установлен: whisper-station server install")
+        elif cfg.model_engine == "tinyasr" and not tinyasr.is_installed():
+            print(tinyasr.install_hint())
         return 0
 
     if args.action == "status":
@@ -256,6 +275,7 @@ def cmd_model(args: argparse.Namespace, cfg: Config) -> int:
                     "sizes": {name: size for name, size in info["sizes"].items()},
                     "total_mb": round(int(info["size_bytes"]) / 1_048_576, 1),
                     "configured": cfg.model_name,
+                    "engine": cfg.model_engine,
                     "device": cfg.model_device,
                     "server_installed": server_env.is_installed(),
                     "python": str(models.python_with_hub() or "нет с huggingface_hub"),
@@ -292,6 +312,14 @@ def cmd_model(args: argparse.Namespace, cfg: Config) -> int:
     if problem:
         print(f"{APP_NAME}: {problem}", file=sys.stderr)
         return 1
+    info = catalog.get(name)
+    if args.repo and info is not None and info.engine == "tinyasr":
+        print(
+            f"{APP_NAME}: --repo не поддерживается для tinyasr: "
+            "модель ставится из TelegramMessenger/TinyASR",
+            file=sys.stderr,
+        )
+        return 1
     try:
         if args.repo:
             models.download_repo(args.repo, models.model_path(name))
@@ -305,7 +333,7 @@ def cmd_model(args: argparse.Namespace, cfg: Config) -> int:
 
 
 def cmd_server(args: argparse.Namespace, cfg: Config) -> int:
-    from . import models, server_env
+    from . import models, server_env, tinyasr
 
     if args.action == "status":
         print(
@@ -317,6 +345,9 @@ def cmd_server(args: argparse.Namespace, cfg: Config) -> int:
                     "python": str(server_env.python()),
                     "faster_whisper": server_env.faster_whisper_version(),
                     "size_mb": round(server_env.venv_size() / 1_048_576, 1),
+                    "engine": cfg.model_engine,
+                    "tinyasr": tinyasr.is_installed(),
+                    "tinyasr_binary": str(tinyasr.binary_path() or ""),
                     "model": cfg.model_name,
                     "model_downloaded": models.is_installed(cfg.model_name),
                     "device": cfg.model_device,
@@ -516,7 +547,9 @@ def build_parser() -> argparse.ArgumentParser:
     autostart_parser.add_argument("action", choices=("on", "off", "status"))
     autostart_parser.set_defaults(func=lambda args, _cfg: cmd_autostart(args))
 
-    model_parser = sub.add_parser("model", help="модель Whisper: каталог, скачивание, удаление")
+    model_parser = sub.add_parser(
+        "model", help="модель распознавания: каталог, скачивание, удаление"
+    )
     model_parser.add_argument("action", choices=("list", "status", "download", "remove"))
     model_parser.add_argument("--name", help="имя модели из каталога")
     model_parser.add_argument("--repo", help="свой репозиторий HuggingFace")

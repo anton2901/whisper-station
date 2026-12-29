@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 
 from . import APP_TITLE, __version__
 from . import autostart as autostart_mod
-from . import catalog, models, server_env
+from . import catalog, models, server_env, tinyasr
 from .config import (
     AUDIO_BACKENDS,
     HOTKEY_MODES,
@@ -43,7 +43,10 @@ from .config import (
     MAX_WORD_LENGTH,
     MODEL_COMPUTE,
     MODEL_DEVICES,
+    MODEL_ENGINES,
+    DEFAULT_SERVER_URL,
     PASTE_SHORTCUTS,
+    TINYASR_SERVER_URL,
     Config,
 )
 from .service import ServerManager, health
@@ -62,6 +65,10 @@ MODE_LABELS = {
     "clipboard": "Только буфер обмена",
 }
 LANGUAGE_LABELS = {"ru": "Русский", "en": "English", "auto": "Определять автоматически"}
+ENGINE_LABELS = {
+    "whisper": "Whisper (faster-whisper, GPU или CPU)",
+    "tinyasr": "tinyasr (CPU, лёгкая модель ~40 МБ)",
+}
 DEVICE_LABELS = {
     "auto": "Авто: CUDA, если есть, иначе CPU",
     "cuda": "CUDA (NVIDIA)",
@@ -109,6 +116,14 @@ class SettingsDialog(QDialog):
         self._server_autostart = QCheckBox("Запускать сервер самому, если он не отвечает", self)
         self._server_autostart.setChecked(cfg.server_autostart)
 
+        self._model_engine = QComboBox(self)
+        for value in MODEL_ENGINES:
+            self._model_engine.addItem(ENGINE_LABELS.get(value, value), value)
+        self._model_engine.setCurrentIndex(
+            max(0, self._model_engine.findData(cfg.model_engine))
+        )
+        self._model_engine.currentIndexChanged.connect(self._on_engine_changed)
+        self._chosen = {cfg.model_engine: cfg.model_name}
         self._model = QComboBox(self)
         self._fill_models(cfg.model_name)
         self._model.currentIndexChanged.connect(self._on_model_changed)
@@ -269,19 +284,16 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(box)
         layout.addLayout(model_row)
         form = QFormLayout()
+        form.addRow("Движок:", self._model_engine)
         form.addRow("Устройство:", self._model_device)
         form.addRow("Расчёт:", self._model_compute)
         form.addRow("Потоки CPU:", self._model_threads)
         layout.addLayout(form)
-        if not server_env.is_installed():
-            hint = QLabel(
-                "Окружения сервера нет: выполните в терминале "
-                "«whisper-station server install», потом скачайте модель.",
-                box,
-            )
-            hint.setWordWrap(True)
-            layout.addWidget(hint)
+        self._env_hint = QLabel("", box)
+        self._env_hint.setWordWrap(True)
+        layout.addWidget(self._env_hint)
         layout.addWidget(self._model_hint)
+        self._update_env_hint()
         return box
 
     def _transcribe_group(self, command_row: QHBoxLayout) -> QGroupBox:
@@ -387,29 +399,70 @@ class SettingsDialog(QDialog):
             self._words.takeItem(self._words.row(item))
 
     # --- модель ---------------------------------------------------------
-    def _fill_models(self, current: str) -> None:
+    def _fill_models(self, current: str, engine: str | None = None) -> None:
+        engine = engine or str(self._model_engine.currentData() or "whisper")
         installed = set(models.installed_names())
         self._model.blockSignals(True)
         self._model.clear()
-        for info in catalog.CATALOG:
+        for info in catalog.for_engine(engine):
             state = "скачана" if info.name in installed else "не скачана"
             self._model.addItem(f"{info.name} — {info.size_label}, {state}", info.name)
-        if current and catalog.get(current) is None:
+        if current and engine == "whisper" and catalog.get(current) is None:
             self._model.addItem(f"{current} (своя)", current)
         index = self._model.findData(current)
         self._model.setCurrentIndex(index if index >= 0 else 0)
         self._model.blockSignals(False)
 
+    def _on_engine_changed(self) -> None:
+        engine = str(self._model_engine.currentData() or "whisper")
+        url = self._server_url.text().strip()
+        if engine == "tinyasr" and url == DEFAULT_SERVER_URL:
+            self._server_url.setText(TINYASR_SERVER_URL)
+        elif engine == "whisper" and url == TINYASR_SERVER_URL:
+            self._server_url.setText(DEFAULT_SERVER_URL)
+        current = self._chosen.get(engine) or str(self._model.currentData() or "")
+        info = catalog.get(current)
+        if info is None or info.engine != engine:
+            device = str(self._model_device.currentData() or "auto")
+            current = catalog.default_name(device, engine)
+        self._fill_models(current, engine)
+        self._update_env_hint()
+        self._on_model_changed()
+
+    def _update_env_hint(self) -> None:
+        engine = str(self._model_engine.currentData() or "whisper")
+        if engine == "tinyasr":
+            text = "" if tinyasr.is_installed() else tinyasr.install_hint()
+        elif not server_env.is_installed():
+            text = (
+                "Окружения сервера нет: выполните в терминале "
+                "«whisper-station server install», потом скачайте модель."
+            )
+        else:
+            text = ""
+        self._env_hint.setText(text)
+        self._env_hint.setVisible(bool(text))
+
     def _on_model_changed(self) -> None:
         name = str(self._model.currentData() or "")
+        if name:
+            self._chosen[str(self._model_engine.currentData() or "whisper")] = name
         info = catalog.get(name)
         installed = models.is_installed(name)
+        tiny = info is not None and info.engine == "tinyasr"
+        self._model_device.setEnabled(not tiny)
+        self._model_compute.setEnabled(not tiny)
         parts = [f"{name}: {'скачана' if installed else 'не скачана'}"]
         if info is not None:
             parts.append(f"{info.size_label}, {info.note}")
         if not installed and info is not None:
             parts.append(f"скачать — кнопка выше, ~{info.size_label}")
-        if str(self._model_device.currentData()) == "cpu" and info is not None and info.size_mb >= 1500:
+        if (
+            not tiny
+            and str(self._model_device.currentData()) == "cpu"
+            and info is not None
+            and info.size_mb >= 1500
+        ):
             parts.append("на CPU такая модель считается медленно — лучше small")
         self._model_hint.setText("; ".join(parts))
 
@@ -417,11 +470,12 @@ class SettingsDialog(QDialog):
         name = str(self._model.currentData() or "")
         if not name:
             return
-        if not server_env.is_installed():
+        if models.python_with_hub() is None:
             QMessageBox.warning(
                 self,
                 "Модель",
-                "Сначала установите окружение сервера: whisper-station server install",
+                "Для скачивания нужен huggingface_hub: "
+                "выполните whisper-station server install",
             )
             return
         if models.is_installed(name):
@@ -453,7 +507,7 @@ class SettingsDialog(QDialog):
             finally:
                 done.set()
 
-        threading.Thread(target=worker, name="whisper-model-download", daemon=True).start()
+        threading.Thread(target=worker, name="model-download", daemon=True).start()
 
         timer = QTimer(self)
 
@@ -489,6 +543,7 @@ class SettingsDialog(QDialog):
             server_url=self._server_url.text().strip() or self._cfg.server_url,
             server_command=self._server_command.text().strip(),
             server_autostart=self._server_autostart.isChecked(),
+            model_engine=str(self._model_engine.currentData() or self._cfg.model_engine),
             model_name=str(self._model.currentData() or self._cfg.model_name),
             model_device=str(self._model_device.currentData()),
             model_compute=str(self._model_compute.currentData()),

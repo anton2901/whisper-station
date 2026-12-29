@@ -269,3 +269,59 @@ class ModelConfigTest(unittest.TestCase):
         self.assertEqual(cfg.model_name, cfgmod.DEFAULT_MODEL)
         self.assertEqual(cfg.model_device, "auto")
         self.assertEqual(cfg.model_threads, 0)
+        self.assertEqual(cfg.model_engine, "whisper")
+
+    def test_model_engine_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            cfgmod.save(
+                cfgmod.Config(
+                    model_engine="tinyasr", model_name="tinyasr-en-ru-uk"
+                ),
+                path,
+            )
+            parsed = tomllib.loads(path.read_text(encoding="utf-8"))
+            loaded = cfgmod.load(path)
+        self.assertEqual(parsed["model"]["engine"], "tinyasr")
+        self.assertEqual(loaded.model_engine, "tinyasr")
+        self.assertEqual(loaded.model_name, "tinyasr-en-ru-uk")
+
+    def test_unknown_engine_falls_back(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text('[model]\nengine = "gpu"\n', encoding="utf-8")
+            cfg = cfgmod.load(path)
+        self.assertEqual(cfg.model_engine, "whisper")
+
+    def test_tinyasr_engine_selects_its_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text('[model]\nengine = "tinyasr"\nname = "small"\n', encoding="utf-8")
+            cfg = cfgmod.load(path)
+        self.assertEqual(cfg.model_name, "tinyasr-en-ru-uk")
+
+    def test_whisper_engine_rejects_tinyasr_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text(
+                '[model]\nengine = "whisper"\nname = "tinyasr-en-ru-uk"\n',
+                encoding="utf-8",
+            )
+            cfg = cfgmod.load(path)
+        self.assertEqual(cfg.model_name, cfgmod.DEFAULT_MODEL)
+
+    def test_tinyasr_default_uses_separate_port(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text('[model]\nengine = "tinyasr"\n', encoding="utf-8")
+            cfg = cfgmod.load(path)
+        self.assertEqual(cfg.server_url, cfgmod.TINYASR_SERVER_URL)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text(
+                '[model]\nengine = "tinyasr"\n'
+                '[transcribe]\nserver_url = "http://127.0.0.1:9000"\n',
+                encoding="utf-8",
+            )
+            cfg = cfgmod.load(path)
+        self.assertEqual(cfg.server_url, "http://127.0.0.1:9000")

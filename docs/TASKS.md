@@ -1,5 +1,16 @@
 # Задачи
 
+## Сделано (0.5.0, 2026-12-29)
+
+- [x] Второй движок tinyasr: нативный Rust-сервер с OpenAI-совместимым API,
+      выбор `[model] engine` в настройках/конфиге, `language = auto` через tinylid
+- [x] Модель `tinyasr-en-ru-uk` (~40 МБ): установка из HuggingFace только нужных
+      файлов, распаковка `.gz`, hotwords из словаря
+- [x] `model list/status/download/remove`, `server status` и `doctor` знают tinyasr
+- [x] Сборка: вендоренный tinyasr, `makedepends=(rust)`, `make tinyasr`,
+      `make test-native`; CI и релиз собирают и тестируют нативный сервер
+- [x] Проверка на реальной русской и английской речи (см. `VERIFICATION.md`)
+
 ## Сделано (0.4.0, 2026-11-15)
 
 - [x] Встроенный сервер распознавания `whisper_station/server/`: `/health`, `/v1/models`,

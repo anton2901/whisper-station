@@ -86,6 +86,18 @@ class ModelsTest(unittest.TestCase):
                 self.assertEqual(models.resolve("small"), "small")
                 self.assertFalse(models.is_installed("small"))
 
+    def test_tinyasr_needs_all_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "tinyasr-en-ru-uk"
+            root.mkdir()
+            (root / "model.tzf").write_bytes(b"x")
+            (root / "silero_vad.onnx").write_bytes(b"x")
+            with mock.patch.dict("os.environ", {"WHISPER_STATION_MODELS": tmp}):
+                self.assertFalse(models.is_installed("tinyasr-en-ru-uk"))
+                (root / "tinylid.bin").write_bytes(b"x")
+                self.assertTrue(models.is_installed("tinyasr-en-ru-uk"))
+                self.assertIn("tinyasr-en-ru-uk", models.installed_names())
+
     def test_unknown_model_raises(self) -> None:
         with self.assertRaises(models.ModelError):
             models.repo_of("huge-v9")
@@ -100,6 +112,35 @@ class ModelsTest(unittest.TestCase):
         self.assertIn("snapshot_download", script)
         self.assertIn("owner/repo", script)
         self.assertIn("/tmp/models", script)
+
+    def test_download_script_unpacks_tinyasr_files(self) -> None:
+        files = (
+            ("models/en-ru-uk.tzf.gz", "model.tzf"),
+            ("models/silero_vad.onnx.gz", "silero_vad.onnx"),
+        )
+        script = models.download_script("TelegramMessenger/TinyASR", Path("/tmp/m"), files)
+        self.assertIn("allow_patterns", script)
+        self.assertIn("gzip.open", script)
+        self.assertIn("model.tzf", script)
+        self.assertNotIn("snapshot_download(repo_id='TelegramMessenger/TinyASR', "
+                         "local_dir='/tmp/m')\n", script)
+
+    def test_download_tinyasr_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp)
+
+            def fake_run(argv, cancel):  # noqa: ANN001
+                (target / "model.tzf").write_bytes(b"x")
+                (target / "silero_vad.onnx").write_bytes(b"x")
+                (target / "tinylid.bin").write_bytes(b"x")
+                return 0
+
+            with mock.patch.object(models, "python_with_hub", return_value=Path("/bin/true")):
+                with mock.patch.object(models, "_run_download", side_effect=fake_run) as run:
+                    code = models.download("tinyasr-en-ru-uk", target=target)
+        self.assertEqual(code, 0)
+        self.assertIn("gzip.open", run.call_args.args[0][-1])
+        self.assertIsNone(run.call_args.args[1])
 
     def test_download_without_hub_raises(self) -> None:
         with mock.patch.object(models, "python_with_hub", return_value=None):

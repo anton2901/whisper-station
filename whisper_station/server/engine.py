@@ -202,6 +202,7 @@ class Engine:
             phase = "ok"
         return {
             "status": phase,
+            "engine": "whisper",
             "model": self.cfg.model,
             "device": self._device,
             "compute_type": self._compute,

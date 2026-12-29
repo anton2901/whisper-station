@@ -38,6 +38,26 @@ class CatalogTest(unittest.TestCase):
         self.assertIsNone(catalog.get("nope"))
         self.assertIsNone(catalog.get(""))
 
+    def test_tinyasr_catalog(self) -> None:
+        info = catalog.get("tinyasr-en-ru-uk")
+        self.assertIsNotNone(info)
+        assert info is not None
+        self.assertEqual(info.engine, "tinyasr")
+        self.assertIn("tinyasr-en-ru-uk", catalog.names())
+        self.assertEqual(
+            [item.name for item in catalog.for_engine("tinyasr")],
+            ["tinyasr-en-ru-uk"],
+        )
+        self.assertNotIn("tinyasr-en-ru-uk", [item.name for item in catalog.CATALOG])
+        self.assertEqual(
+            catalog.default_name("cuda", "tinyasr"), "tinyasr-en-ru-uk"
+        )
+        self.assertEqual(
+            catalog.default_name("cuda", "whisper"), catalog.GPU_MODEL
+        )
+        self.assertEqual(len(info.files), 3)
+        self.assertEqual(info.files[0][1], "model.tzf")
+
     def test_detect_device_cpu_without_driver(self) -> None:
         with mock.patch.object(catalog.subprocess, "run", side_effect=OSError):
             self.assertEqual(catalog.detect_device(), "cpu")

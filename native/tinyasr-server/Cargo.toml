@@ -1,0 +1,16 @@
+[package]
+name = "whisper-station-tinyasr"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "OpenAI-compatible local server for the tinyasr engine"
+
+[dependencies]
+tinyasr = { path = "../../third_party/tinyasr" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

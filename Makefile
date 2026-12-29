@@ -2,12 +2,14 @@ PYTHON ?= python3
 SRC := .
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
 
-.PHONY: help run daemon test lint doctor package clean release
+.PHONY: help run daemon test test-native tinyasr lint doctor package clean release
 
 help:
 	@echo "make run      — запустить демон из репозитория"
 	@echo "make daemon   — то же через bin/whisper-station"
-	@echo "make test     — юнит-тесты (unittest)"
+	@echo "make test     — юнит-тесты Python (unittest)"
+	@echo "make test-native — тесты нативного tinyasr-сервера (cargo)"
+	@echo "make tinyasr  — собрать tinyasr-сервер для запуска из репозитория"
 	@echo "make lint     — мини-линтер без внешних зависимостей"
 	@echo "make doctor   — проверить окружение (хоткей, вставка, сервер)"
 	@echo "make package  — собрать пакет через PKGBUILD"
@@ -21,6 +23,12 @@ daemon:
 
 test:
 	PYTHONPATH=$(SRC) $(PYTHON) -m unittest discover -s tests -t . -v
+
+test-native:
+	cargo test --manifest-path native/tinyasr-server/Cargo.toml --locked
+
+tinyasr:
+	cargo build --release --locked --manifest-path native/tinyasr-server/Cargo.toml
 
 lint:
 	$(PYTHON) tools/check.py

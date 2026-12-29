@@ -3,10 +3,10 @@
 [English](README.md) | [Русский](README.ru.md)
 
 On-device dictation for KDE Plasma 6 on Wayland: a global hotkey → microphone → local
-Whisper model → text into the active window. No cloud, no telemetry: the only network
+recognition model (Whisper or tinyasr) → text into the active window. No cloud, no telemetry: the only network
 traffic is `127.0.0.1`.
 
-**Status:** 0.4.2, published as a **CachyOS/Arch + KDE Plasma 6 + Wayland** tool.
+**Status:** 0.5.0, published as a **CachyOS/Arch + KDE Plasma 6 + Wayland** tool.
 Other distributions and GNOME/Hyprland are untested; X11 is not supported.
 
 ![HUD while recording](docs/screenshot-hud.png)
@@ -18,14 +18,15 @@ Other distributions and GNOME/Hyprland are untested; X11 is not supported.
 - **HUD** with a waveform, a timer, live preview of the recognition and an `Esc` cancel;
   the window is placed on top by a KWin window rule.
 - **Text after recognition**: custom dictionary with fuzzy matching, filler removal,
-  stutter collapsing, trailing space. The dictionary is also sent to the model as
-  `initial_prompt`.
+  stutter collapsing, trailing space. The dictionary is also sent to the model: as
+  `initial_prompt` for Whisper or as hotwords for tinyasr.
 - **Insertion** through the clipboard and an emulated paste (`ydotool` over `uinput`),
   `Ctrl+V` or `Ctrl+Shift+V` for terminals, optional clipboard restore, `type` and
   `clipboard` modes.
-- **Built-in recognition server** (faster-whisper) in a dedicated venv, a catalog of six
-  models, CUDA or CPU (`int8`), idle unload. A foreign server on the same port is reused
-  and never killed.
+- **Two recognition engines**: Whisper (faster-whisper, CUDA/CPU, six models) and
+  **tinyasr** (INT4, CPU only, one lightweight ~40 MB model for Russian, English and
+  Ukrainian). The engine is selected in settings. The server runs as a separate process,
+  unloads on idle; a foreign server on the same port is reused and never killed.
 - **Tray, settings, autostart, systemd user unit, `doctor`, CLI.**
 
 ## Requirements
@@ -38,7 +39,8 @@ The primary target is CachyOS/Arch, KDE Plasma 6, Wayland (tested on Plasma 6.8)
 - `ydotool` and access to `/dev/uinput` — for pasting with `Ctrl+V` (on CachyOS the ACL
   is already in place);
 - the recognition server is installed by the app itself into a separate environment;
-  the model is downloaded on demand. Only these two steps need the network.
+  the model is downloaded on demand. Only these two steps need the network. Building the
+  package needs `rust` (the tinyasr server is built from a vendored source tree).
 
 Check everything with one command: `bin/whisper-station doctor`.
 
@@ -47,7 +49,7 @@ Check everything with one command: `bin/whisper-station doctor`.
 ### One command
 
 ```sh
-git clone --branch v0.4.2 --single-branch https://github.com/anton2901/whisper-station.git whisper-station
+git clone --branch v0.5.0 --single-branch https://github.com/anton2901/whisper-station.git whisper-station
 cd whisper-station
 ./install.sh
 ```
@@ -119,9 +121,10 @@ Model and device are chosen in settings → "Модель распознаван
 
 ```toml
 [model]
-name = "small"     # tiny, base, small, medium, large-v3-turbo, large-v3
-device = "auto"    # auto: CUDA when visible, otherwise CPU
-compute = "auto"   # auto: float16 on GPU, int8 on CPU
+engine = "whisper" # whisper or tinyasr
+name = "small"     # whisper: tiny, base, small, medium, large-v3-turbo, large-v3
+device = "auto"    # auto: CUDA when visible, otherwise CPU (whisper only)
+compute = "auto"   # auto: float16 on GPU, int8 on CPU (whisper only)
 threads = 0        # 0 — automatic (cores minus two)
 ```
 
@@ -133,6 +136,30 @@ threads = 0        # 0 — automatic (cores minus two)
 | `medium` | 1.5 GB | strong CPU, better quality |
 | `large-v3-turbo` | 1.6 GB | **default for GPU** |
 | `large-v3` | 3.1 GB | maximum quality, needs memory |
+| `tinyasr-en-ru-uk` | 40 MB | tinyasr: CPU, Russian/English/Ukrainian, ~120 MB RAM |
+
+### tinyasr: a lightweight CPU engine
+
+`engine = "tinyasr"` enables the native Rust tinyasr engine. It does not use the GPU or
+the `device`/`compute` settings; `threads` sets the CPU thread count. The
+`/usr/lib/whisper-station/tinyasr-server` server is part of the package (from the repository
+it is built with `make tinyasr`) and exposes the same OpenAI-compatible API, so the HUD,
+live preview and insertion work unchanged. By default tinyasr listens on a separate port,
+`127.0.0.1:8766`: a shared Whisper server may already occupy 8765. If the server on the
+port belongs to another engine, the app reports it instead of silently reusing it.
+
+```sh
+whisper-station model download --name tinyasr-en-ru-uk --yes
+```
+
+The model includes Silero VAD and `tinylid`; with `language = auto` the language is
+detected from speech. tinyasr recognizes exactly one language per call, so explicit `ru`
+or `en` is preferable for dictation. The dictionary is passed to tinyasr as hotwords and
+then goes through the usual `textproc.py` post-correction.
+
+Upstream does not benchmark tinyasr against Whisper (only against MLKit and Apple
+Speech); test quality on your own recordings. On a GPU, Whisper `large-v3-turbo` is likely
+more accurate; tinyasr wins on CPU, weak machines, small downloads and fast startup.
 
 Everything works without NVIDIA, but on CPU: `ctranslate2` does not support Intel/AMD GPUs,
 so `device = "auto"` gives CPU + `int8`. Measured on 10 threads (2.4 s of speech): `small`
@@ -154,15 +181,16 @@ whisper-station model list|status|download|remove
 `/health` shows the loaded model and device; the server unloads itself after 30 minutes of
 idle time (`WHISPER_IDLE_SECONDS`). A custom server is still supported: if it already
 listens on the port the app uses it, and its own start command can be set in
-`[transcribe] server_command`.
+`[transcribe] server_command`. For tinyasr the server is a separate `tinyasr-server`
+binary; if it is missing, the app reports exactly what was not found.
 
 ## Settings
 
 `~/.config/whisper-station/config.toml` or the "Настройки…" window in the tray: hotkey,
-model and device, language, server address and command, insertion mode
+engine and model, device, language, server address and command, insertion mode
 (`paste`/`type`/`clipboard`), clipboard restore, dictionary and text cleanup, autostart,
-sound, recording limits. The dictionary is sent to the model as `prompt` (up to 20 terms)
-and additionally corrects the text after recognition.
+sound, recording limits. The dictionary is sent to the model as `prompt` (up to 20 terms,
+as hotwords for tinyasr) and additionally corrects the text after recognition.
 
 The hotkey is also visible in System Settings → Shortcuts → Whisper Station and can be
 changed there. A fallback for any session: bind a key to `whisper-station toggle`.
@@ -177,8 +205,9 @@ changed there. A fallback for any session: bind a key to `whisper-station toggle
 `service status|start`, `quit`, `daemon`.
 
 - `repaste` and the tray item "Вставить последний текст" re-insert the last dictation.
-- `server install` sets up the server environment (venv + faster-whisper), `model download`
-  fetches a model from HuggingFace; both ask for confirmation (`--yes`).
+- `server install` sets up the Whisper server environment (venv + faster-whisper),
+  `model download` fetches a model from HuggingFace (including `tinyasr-en-ru-uk`), and
+  `model list` shows models of both engines; downloads ask for confirmation (`--yes`).
 - `systemd enable` runs the app through a user unit with restart; autostart is disabled then.
 - `autostart on` enables exactly one mechanism: the systemd user unit when installed,
   otherwise `~/.config/autostart/whisper-station.desktop`. Two copies never start.

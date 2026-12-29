@@ -13,6 +13,7 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPS=(pyside6 python-dbus python-gobject pipewire pipewire-audio wl-clipboard libnotify ydotool)
+BUILD_DEPS=(rust)
 CUDA=auto            # auto|yes|no
 MODEL=""             # пусто — выбрать по устройству
 AUTOSTART=auto
@@ -64,7 +65,7 @@ if [ "$DRY_RUN" = yes ]; then
     printf '   Каталог: %s\n' "$REPO_DIR"
     cat <<'EOF'
    CachyOS/Arch: проверить и установить недостающие зависимости (pacman)
-   Собрать пакет из этой версии (makepkg), если версия пакета отличается
+   Собрать пакет из этой версии (makepkg, нужен rust для tinyasr-сервера)
    Остановить демон и установить пакет (pacman -U)
    Проверить окружение faster-whisper и наличие модели, установить недостающее
    Сохранить настройки и модели; восстановить активный user-юнит systemd
@@ -124,7 +125,7 @@ fi
 
 # --- 1. зависимости -----------------------------------------------------
 say "Зависимости"
-missing=$(pacman -T "${DEPS[@]}" 2>/dev/null || true)
+missing=$(pacman -T "${DEPS[@]}" "${BUILD_DEPS[@]}" 2>/dev/null || true)
 if [ -n "$missing" ]; then
     # shellcheck disable=SC2086
     sudo pacman -S --needed --noconfirm $missing

@@ -1,11 +1,12 @@
 # Maintainer: av <av@localhost>
 pkgname=whisper-station
-pkgver=0.4.2
+pkgver=0.5.0
 pkgrel=1
 pkgdesc="Локальная диктовка для KDE Plasma 6 / Wayland: хоткей, HUD, вставка текста"
-arch=('any')
+arch=('x86_64' 'aarch64')
 url="https://github.com/anton2901/whisper-station"
 license=('GPL-3.0-only')
+makedepends=('rust')
 depends=(
   'python'
   'pyside6'
@@ -30,6 +31,14 @@ options=('!strip')
 source=()
 sha256sums=()
 
+build() {
+  # tinyasr — нативная Rust-библиотека, поэтому локальный движок собирается
+  # отдельным бинарником и ставится рядом с Python-пакетом.
+  cargo build --release --locked \
+    --manifest-path "$startdir/native/tinyasr-server/Cargo.toml" \
+    --target-dir "$srcdir/tinyasr-target"
+}
+
 package() {
   local libdir="$pkgdir/usr/lib/$pkgname"
 
@@ -43,6 +52,8 @@ package() {
   # быть обычными, иначе пользователь не прочитает модули.
   find "$libdir" -type d -exec chmod 755 {} +
   find "$libdir" -type f -exec chmod 644 {} +
+  install -Dm755 "$srcdir/tinyasr-target/release/whisper-station-tinyasr" \
+    "$libdir/tinyasr-server"
 
   install -Dm755 /dev/stdin "$pkgdir/usr/bin/$pkgname" <<'WRAPPER'
 #!/bin/sh
@@ -64,4 +75,8 @@ WRAPPER
     "$pkgdir/usr/share/doc/$pkgname/README.ru.md"
   install -Dm644 "$startdir/LICENSE" \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$startdir/third_party/tinyasr/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/third-party/tinyasr/LICENSE"
+  install -Dm644 "$startdir/third_party/tinyasr/UPSTREAM.md" \
+    "$pkgdir/usr/share/licenses/$pkgname/third-party/tinyasr/UPSTREAM.md"
 }
