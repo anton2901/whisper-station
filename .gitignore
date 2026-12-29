@@ -12,7 +12,7 @@ venv/
 
 # Пакеты Arch
 pkg/
-src/
+/src/
 *.pkg.tar.zst
 *.tar.gz
 
