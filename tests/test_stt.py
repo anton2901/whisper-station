@@ -8,7 +8,13 @@ import unittest
 
 from whisper_station.config import Config
 from whisper_station.recorder import pcm_to_wav
-from whisper_station.stt import SttError, ServerUnavailable, build_multipart, transcribe
+from whisper_station.stt import (
+    SttError,
+    ServerUnavailable,
+    build_multipart,
+    stream_audio,
+    transcribe,
+)
 
 WAV = pcm_to_wav(b"\x00\x00" * 1600)
 
@@ -95,6 +101,70 @@ class SttTest(unittest.TestCase):
         cfg = Config(server_url="http://127.0.0.1:9")
         with self.assertRaises(ServerUnavailable):
             transcribe(WAV, cfg, retries=0)
+
+    def test_stream_sends_raw_pcm_and_returns_text(self) -> None:
+        captured: dict[str, object] = {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802 - API http.server
+                length = int(self.headers.get("Content-Length", "0"))
+                captured["path"] = self.path
+                captured["body"] = self.rfile.read(length)
+                captured["type"] = self.headers.get("Content-Type", "")
+                payload = '{"text": "привет"}'.encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}"
+            cfg = Config(server_url=url, language="ru", dictionary_words=("K8s",))
+            text = stream_audio(b"RIFF\x00\x01", cfg, "sess-1")
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(text, "привет")
+        self.assertIn("/v1/audio/stream?", captured["path"])
+        self.assertIn("session=sess-1", captured["path"])
+        self.assertIn("language=ru", captured["path"])
+        self.assertIn("prompt=K8s", captured["path"])
+        self.assertEqual(captured["body"], b"RIFF\x00\x01")
+        self.assertEqual(captured["type"], "application/octet-stream")
+
+    def test_stream_cancel_marks_request(self) -> None:
+        captured: dict[str, object] = {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802 - API http.server
+                length = int(self.headers.get("Content-Length", "0"))
+                captured["path"] = self.path
+                self.rfile.read(length)
+                payload = b'{"text": ""}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}"
+            stream_audio(b"", Config(server_url=url), "sess-2", cancel=True)
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertIn("cancel=1", captured["path"])
+        self.assertNotIn("language=", captured["path"])
 
 
 class MultipartTest(unittest.TestCase):

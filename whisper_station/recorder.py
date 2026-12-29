@@ -91,6 +91,11 @@ class Recorder:
             data = bytes(self._buffer)
         return data[-limit:] if limit > 0 else data
 
+    def pcm_from(self, offset: int) -> bytes:
+        """Сырой PCM начиная с байта `offset` — для потокового предпросмотра."""
+        with self._lock:
+            return bytes(self._buffer[max(0, offset) :])
+
     @property
     def bytes_captured(self) -> int:
         with self._lock:

@@ -9,6 +9,7 @@ mod http;
 mod multipart;
 mod wav;
 
+use std::collections::HashSet;
 use std::env;
 use std::net::TcpListener;
 use std::process;
@@ -19,12 +20,13 @@ use std::time::Duration;
 use engine::Engine;
 use http::{Request, Response};
 use multipart::Form;
-use wav::parse_wav;
+use wav::{parse_wav, pcm16_to_f32};
 
 const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
 const ENDPOINT: &str = "/v1/audio/transcriptions";
 const DEFAULT_IDLE_SECONDS: u64 = 1800;
 const MAX_AUDIO: usize = 64 * 1024 * 1024 + 8192;
+const MAX_STREAM_CHUNK: usize = 4 * 1024 * 1024;
 
 struct Config {
     host: String,
@@ -77,11 +79,43 @@ impl Config {
         if self.threads > 0 {
             return self.threads;
         }
+        if let Some(cores) = physical_cores() {
+            return cores;
+        }
         let cores = thread::available_parallelism()
             .map(|value| value.get())
             .unwrap_or(4);
         cores.saturating_sub(2).max(2)
     }
+}
+
+/// Физические ядра: на i5-12400F 6 потоков быстрее 10 логических (HT не
+/// помогает tinyasr; замер — в docs/VERIFICATION.md).
+fn physical_cores() -> Option<usize> {
+    #[cfg(target_os = "linux")]
+    {
+        let entries = std::fs::read_dir("/sys/devices/system/cpu").ok()?;
+        let mut seen = HashSet::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with("cpu") || !name[3..].chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let topology = entry.path().join("topology");
+            let Ok(package) = std::fs::read_to_string(topology.join("physical_package_id")) else {
+                continue;
+            };
+            let Ok(core) = std::fs::read_to_string(topology.join("core_id")) else {
+                continue;
+            };
+            seen.insert((package.trim().to_string(), core.trim().to_string()));
+        }
+        if !seen.is_empty() {
+            return Some(seen.len());
+        }
+    }
+    None
 }
 
 fn parse<T: std::str::FromStr>(name: &str) -> Option<T> {
@@ -284,6 +318,54 @@ fn transcribe_response(request: &Request, state: &State) -> Response {
     }
 }
 
+fn stream_response(request: &Request, state: &State) -> Response {
+    let params = http::query(&request.target);
+    let id = params.get("session").map(String::as_str).unwrap_or("");
+    if id.is_empty() || id.len() > 128 {
+        return json_error(400, "нет session");
+    }
+    if params.get("cancel").is_some_and(|value| value == "1") {
+        if let Ok(mut engine) = state.inner.lock() {
+            engine.stream_cancel(id);
+        }
+        return http::json_response(200, "{\"text\":\"\"}");
+    }
+    if request.body.len() > MAX_STREAM_CHUNK {
+        return json_error(413, "аудио больше предела");
+    }
+    let pcm = match pcm16_to_f32(&request.body) {
+        Ok(value) => value,
+        Err(message) => return json_error(400, &message),
+    };
+    let language = params.get("language").map(String::as_str).unwrap_or("auto");
+    let prompt = params.get("prompt").map(String::as_str).unwrap_or("");
+    let finish = params.get("finish").is_some_and(|value| value == "1");
+    let mut engine = match state.inner.lock() {
+        Ok(value) => value,
+        Err(_) => return json_error(500, "движок недоступен"),
+    };
+    if !engine.is_ready() {
+        if let Some(error) = engine.error() {
+            return json_error(503, error);
+        }
+        return json_error(503, "модель ещё загружается");
+    }
+    match engine.stream_push(id, language, prompt, &pcm, finish) {
+        Ok(reply) => http::json_response(
+            200,
+            &format!(
+                "{{\"text\":{},\"language\":{}}}",
+                http::json_string(&reply.text),
+                match &reply.language {
+                    Some(language) => http::json_string(language),
+                    None => "null".into(),
+                }
+            ),
+        ),
+        Err(message) => json_error(400, &message),
+    }
+}
+
 fn health(cfg: &Config, state: &State) -> Response {
     let (status, error) = match state.inner.lock() {
         Ok(engine) if engine.is_ready() => ("ok", None),
@@ -332,6 +414,7 @@ fn route_request(request: &Request, cfg: &Config, state: &State) -> Response {
             ),
         ),
         ("POST", ENDPOINT) => transcribe_response(request, state),
+        ("POST", "/v1/audio/stream") => stream_response(request, state),
         _ => json_error(404, "not found"),
     }
 }

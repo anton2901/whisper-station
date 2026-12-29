@@ -146,41 +146,41 @@ def python_with_hub() -> Path | None:
     return None
 
 
-def download_script(
+def download_script(repo: str, target: Path) -> str:
+    """Скрипт для интерпретатора с huggingface_hub (модели Whisper)."""
+    return (
+        "from huggingface_hub import snapshot_download\n"
+        f"snapshot_download(repo_id={repo!r}, local_dir={str(target)!r})\n"
+    )
+
+
+def tinyasr_download_script(
     repo: str,
     target: Path,
-    files: tuple[tuple[str, str], ...] = (),
+    files: tuple[tuple[str, str], ...],
 ) -> str:
-    """Скрипт для интерпретатора с huggingface_hub.
+    """Скачать файлы tinyasr напрямую и распаковать.
 
-    Без `files` скачивается весь репозиторий (Whisper). С `files` качаются
-    только перечисленные пути и сразу распаковываются в каталог модели:
-    `${repo}/models/en-ru-uk.tzf.gz` → `model.tzf`.
+    huggingface_hub для tinyasr не нужен: файлы берутся по URL
+    `https://huggingface.co/<repo>/resolve/main/<path>`. Это позволяет
+    ставить лёгкий движок на CPU-машине без venv с faster-whisper.
     """
-    if not files:
-        return (
-            "from huggingface_hub import snapshot_download\n"
-            f"snapshot_download(repo_id={repo!r}, local_dir={str(target)!r})\n"
-        )
-    paths = [remote for remote, _local in files]
-    pairs = repr(files)
     return (
         "from pathlib import Path\n"
         "import gzip\n"
         "import shutil\n"
-        "from huggingface_hub import snapshot_download\n"
+        "import urllib.request\n"
+        f"repo = {repo!r}\n"
         f"target = Path({str(target)!r})\n"
-        f"snapshot_download(repo_id={repo!r}, local_dir=str(target), allow_patterns={paths!r})\n"
-        f"for remote, local in {pairs}:\n"
-        "    source = target / remote\n"
+        f"for remote, local in {files!r}:\n"
+        "    url = f'https://huggingface.co/{repo}/resolve/main/{remote}'\n"
+        "    part = target / (local + '.part')\n"
+        "    with urllib.request.urlopen(url, timeout=120) as response, open(part, 'wb') as out:\n"
+        "        shutil.copyfileobj(response, out)\n"
         "    destination = target / local\n"
-        "    with gzip.open(source, 'rb') as reader, open(destination, 'wb') as writer:\n"
+        "    with gzip.open(part, 'rb') as reader, open(destination, 'wb') as writer:\n"
         "        shutil.copyfileobj(reader, writer)\n"
-        "    source.unlink()\n"
-        "    parent = source.parent\n"
-        "    while parent != target and not any(parent.iterdir()):\n"
-        "        parent.rmdir()\n"
-        "        parent = parent.parent\n"
+        "    part.unlink()\n"
     )
 
 
@@ -230,17 +230,21 @@ def download(
 ) -> int:
     """Скачать модель по имени из каталога. Возвращает код возврата процесса."""
     repo = repo_of(name)
-    python = python_with_hub()
-    if python is None:
-        raise ModelError(
-            "Не нашёл Python с huggingface_hub: выполните whisper-station server install"
-        )
+    info = catalog.get(name)
     destination = target or model_path(name)
     destination.mkdir(parents=True, exist_ok=True)
-    log.info("models: качаю %s (%s) в %s через %s", name, repo, destination, python)
-    info = catalog.get(name)
-    files = info.files if info is not None and info.engine == "tinyasr" else ()
-    code = _run_download([str(python), "-c", download_script(repo, destination, files)], cancel)
+    if info is not None and info.engine == "tinyasr":
+        script = tinyasr_download_script(repo, destination, info.files)
+        log.info("models: качаю %s (%s) в %s напрямую", name, repo, destination)
+        code = _run_download([sys.executable, "-c", script], cancel)
+    else:
+        python = python_with_hub()
+        if python is None:
+            raise ModelError(
+                "Не нашёл Python с huggingface_hub: выполните whisper-station server install"
+            )
+        log.info("models: качаю %s (%s) в %s через %s", name, repo, destination, python)
+        code = _run_download([str(python), "-c", download_script(repo, destination)], cancel)
     if code != 0:
         raise ModelError(f"Загрузка {name} завершилась с кодом {code}")
     if not _installed_in(destination, name):

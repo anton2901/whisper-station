@@ -470,7 +470,11 @@ class SettingsDialog(QDialog):
         name = str(self._model.currentData() or "")
         if not name:
             return
-        if models.python_with_hub() is None:
+        info = catalog.get(name)
+        if (
+            (info is None or info.engine != "tinyasr")
+            and models.python_with_hub() is None
+        ):
             QMessageBox.warning(
                 self,
                 "Модель",

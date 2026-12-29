@@ -109,7 +109,7 @@ COMMENTS = {
         "name": "модель для своего сервера: tiny, base, small, medium, large-v3-turbo, large-v3",
         "device": "auto (CUDA, если видна), cuda или cpu",
         "compute": "auto, float16 (GPU), int8 (CPU), int8_float16, float32",
-        "threads": "потоки CPU для своей модели; 0 — авто",
+        "threads": "потоки CPU; 0 — авто (tinyasr: физические ядра, Whisper: ядра минус два)",
     },
     "insert": {
         "mode": "paste (буфер + Ctrl+V), type (посимвольно) или clipboard",

@@ -21,9 +21,14 @@ class FakeServer:
 class FakeRecorder:
     def __init__(self, captured: int = 4000) -> None:
         self.bytes_captured = captured
+        self.offset = 0
 
     def snapshot(self, _seconds: float) -> bytes:
         return b"\x00\x00" * 100
+
+    def pcm_from(self, offset: int) -> bytes:
+        self.offset = offset
+        return b"\x00\x00" * 50
 
 
 class MergeTest(unittest.TestCase):
@@ -79,6 +84,53 @@ class PreviewTest(unittest.TestCase):
         self.assertTrue(preview.active)
         preview.end()
         self.assertFalse(preview.active)
+
+    def test_stream_mode_emits_cumulative_text(self) -> None:
+        cfg = Config(model_engine="tinyasr")
+        preview = Preview(cfg)
+        got: list[str] = []
+        preview.text_ready.connect(got.append)
+        recorder = FakeRecorder()
+        preview.begin(recorder)
+        self.assertTrue(preview._stream)
+        preview._offset = 0
+        preview._busy = False
+        with mock.patch.object(preview_module, "stream_audio", return_value="привет") as stream:
+            preview._stream_work(b"\x00\x00", preview._session, preview._generation)
+            preview.end()
+        self.assertEqual(got, ["привет"])
+        self.assertGreaterEqual(stream.call_count, 1)
+
+    def test_stream_error_falls_back_to_windows(self) -> None:
+        cfg = Config(model_engine="tinyasr")
+        preview = Preview(cfg)
+        preview.begin(FakeRecorder())
+        self.assertTrue(preview._stream)
+        generation = preview._generation
+        session = preview._session
+        with mock.patch.object(
+            preview_module, "stream_audio", side_effect=preview_module.SttError("нет")
+        ):
+            preview._stream_work(b"\x00\x00", session, generation)
+        self.assertFalse(preview._stream)
+        preview.end()
+
+    def test_tick_stream_sends_delta(self) -> None:
+        cfg = Config(model_engine="tinyasr")
+        preview = Preview(cfg)
+        recorder = FakeRecorder()
+        preview.begin(recorder)
+        with mock.patch.object(preview_module, "stream_audio", return_value="") as stream:
+            preview._tick()
+            # Фоновый поток мог ещё не успеть; проверяем сам факт вызова через join.
+            import time
+            for _ in range(30):
+                if stream.called:
+                    break
+                time.sleep(0.01)
+            preview.end()
+        self.assertTrue(stream.called)
+        self.assertEqual(preview._offset, 100)
 
     def test_controller_cancel_stops_preview(self) -> None:
         controller = Controller(Config(), FakeServer())

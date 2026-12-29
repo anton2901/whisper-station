@@ -6,7 +6,7 @@ On-device dictation for KDE Plasma 6 on Wayland: a global hotkey → microphone 
 recognition model (Whisper or tinyasr) → text into the active window. No cloud, no telemetry: the only network
 traffic is `127.0.0.1`.
 
-**Status:** 0.5.0, published as a **CachyOS/Arch + KDE Plasma 6 + Wayland** tool.
+**Status:** 0.5.1, published as a **CachyOS/Arch + KDE Plasma 6 + Wayland** tool.
 Other distributions and GNOME/Hyprland are untested; X11 is not supported.
 
 ![HUD while recording](docs/screenshot-hud.png)
@@ -38,9 +38,9 @@ The primary target is CachyOS/Arch, KDE Plasma 6, Wayland (tested on Plasma 6.8)
   fallback), `wl-clipboard`, `libnotify`;
 - `ydotool` and access to `/dev/uinput` — for pasting with `Ctrl+V` (on CachyOS the ACL
   is already in place);
-- the recognition server is installed by the app itself into a separate environment;
-  the model is downloaded on demand. Only these two steps need the network. Building the
-  package needs `rust` (the tinyasr server is built from a vendored source tree).
+- the tinyasr server ships in the package and needs no extra environment; for Whisper the
+  app installs a venv with faster-whisper. Models are downloaded on explicit commands
+  (tinyasr directly from HuggingFace). Building the package needs `rust`.
 
 Check everything with one command: `bin/whisper-station doctor`.
 
@@ -49,16 +49,18 @@ Check everything with one command: `bin/whisper-station doctor`.
 ### One command
 
 ```sh
-git clone --branch v0.5.0 --single-branch https://github.com/anton2901/whisper-station.git whisper-station
+git clone --branch v0.5.1 --single-branch https://github.com/anton2901/whisper-station.git whisper-station
 cd whisper-station
 ./install.sh
 ```
 
-The script is idempotent: it installs the dependencies, builds and installs the package,
-sets up the server environment (with CUDA when an NVIDIA GPU is present), downloads the
-model that fits the device (`large-v3-turbo` for GPU, `small` for CPU), enables autostart on first installation
-and finally runs `doctor`. Preview without touching anything: `./install.sh --dry-run`.
-Options: `--cpu`, `--model medium`, `--autostart`, `--no-autostart`, `-y`.
+The script is idempotent: it installs the dependencies, builds and installs the package and
+downloads a suitable model. On a **CPU machine a new installation selects tinyasr**
+(`tinyasr-en-ru-uk`, ~40 MB) and does not install the faster-whisper environment; with an
+NVIDIA GPU it selects Whisper (`large-v3-turbo` + CUDA). An existing config keeps its
+chosen engine. Finally it runs `doctor`. Preview without touching anything:
+`./install.sh --dry-run`. Options: `--cpu`, `--model medium`, `--autostart`,
+`--no-autostart`, `-y`.
 
 For updates and rollback, see [the release guide](docs/RELEASE.md). Select a published tag; keep the same user configuration and model directories.
 
@@ -74,21 +76,26 @@ sudo pacman -U whisper-station-*.pkg.tar.zst
 
 The package puts the code into `/usr/lib/whisper-station`, the wrapper into
 `/usr/bin/whisper-station`, the `.desktop` file and the icon into `/usr/share`.
-Then the server and the model:
+Then choose the engine and download a model:
 
 ```sh
+# CPU: tinyasr, no venv
+whisper-station model use --name tinyasr-en-ru-uk
+whisper-station model download --name tinyasr-en-ru-uk --yes
+
+# Whisper (CPU or CUDA): a separate environment
 whisper-station server install                     # venv + faster-whisper, ~2 minutes
-# for NVIDIA add the CUDA libraries (otherwise CPU is used):
-whisper-station server install --cuda              # ~1.4 GB of cuBLAS/cuDNN wheels
-whisper-station model download --name small --yes   # 0.5 GB; for GPU — large-v3-turbo
+whisper-station server install --cuda              # for NVIDIA, ~1.4 GB of wheels
+whisper-station model use --name small             # for GPU — large-v3-turbo
+whisper-station model download --name small --yes
+
 whisper-station doctor
 whisper-station                                     # the daemon (tray)
 whisper-station autostart on                        # start at login
 ```
 
-The model does not have to be downloaded in advance: the server downloads it on the first
-recognition. The explicit command exists so that you see the progress and pick the size
-deliberately.
+Models are downloaded only by an explicit command (or by the installer); the server never
+downloads one on its own.
 
 ## Usage
 
@@ -105,15 +112,17 @@ Two hotkey modes (settings → "Хоткей" → "Режим"):
   shorter than 0.35 s is treated as an accidental tap and simply cancels.
 
 Live preview (on by default): while recording, the recognized text scrolls through the HUD,
-but only the final text goes into the window. Turn it off in the settings or with
-`[preview] live = false`.
+but only the final text goes into the window. For tinyasr this is a streaming session on
+the server; for Whisper it stays the windowed WAV requests. Turn it off in the settings or
+with `[preview] live = false`.
 
 In terminals use **Ctrl+Shift+V** instead of `Ctrl+V`: switch "Сочетание вставки" in the
 settings when dictating into a console. The clipboard is **not** restored by default, so
 if the insertion failed the dictated text stays in the clipboard and can be pasted manually.
 
-If the server is not running, the app starts its own (`server install` → venv), waits for
-`/health` and stops it on exit. A foreign server on the port is never killed and is reused.
+If the server is not running, the app starts its own (the packaged binary for tinyasr, a
+venv for Whisper), waits for `/health` and stops it on exit. A foreign server on the port
+is never killed and is reused, but only if it belongs to the same engine.
 
 ## Model and server
 
@@ -125,14 +134,14 @@ engine = "whisper" # whisper or tinyasr
 name = "small"     # whisper: tiny, base, small, medium, large-v3-turbo, large-v3
 device = "auto"    # auto: CUDA when visible, otherwise CPU (whisper only)
 compute = "auto"   # auto: float16 on GPU, int8 on CPU (whisper only)
-threads = 0        # 0 — automatic (cores minus two)
+threads = 0        # 0 — automatic: physical cores for tinyasr, cores minus two for Whisper
 ```
 
 | Model | Size | For whom |
 |---|---|---|
 | `tiny` | 75 MB | drafts, weak laptops |
 | `base` | 145 MB | simple speech |
-| `small` | 0.5 GB | **default for CPU** |
+| `small` | 0.5 GB | sensible choice for CPU Whisper |
 | `medium` | 1.5 GB | strong CPU, better quality |
 | `large-v3-turbo` | 1.6 GB | **default for GPU** |
 | `large-v3` | 3.1 GB | maximum quality, needs memory |
@@ -144,11 +153,14 @@ threads = 0        # 0 — automatic (cores minus two)
 the `device`/`compute` settings; `threads` sets the CPU thread count. The
 `/usr/lib/whisper-station/tinyasr-server` server is part of the package (from the repository
 it is built with `make tinyasr`) and exposes the same OpenAI-compatible API, so the HUD,
-live preview and insertion work unchanged. By default tinyasr listens on a separate port,
-`127.0.0.1:8766`: a shared Whisper server may already occupy 8765. If the server on the
-port belongs to another engine, the app reports it instead of silently reusing it.
+live preview and insertion work unchanged. Live preview uses the tinyasr streaming API
+(`/v1/audio/stream`) instead of repeated 8-second requests. By default tinyasr listens on
+a separate port, `127.0.0.1:8766`: a shared Whisper server may already occupy 8765. If the
+server on the port belongs to another engine, the app reports it instead of silently
+reusing it.
 
 ```sh
+whisper-station model use --name tinyasr-en-ru-uk
 whisper-station model download --name tinyasr-en-ru-uk --yes
 ```
 
@@ -171,11 +183,12 @@ NVIDIA needs cuBLAS and cuDNN 12/9, which usually are not installed system-wide,
 server does not crash: it warms the model up on start, falls back to CPU and reports the
 reason in `/health` (`fallback`).
 
-The server lives in `~/.local/share/whisper-station/server-venv`:
+The Whisper server lives in `~/.local/share/whisper-station/server-venv`; the tinyasr
+server ships with the package and needs no venv:
 
 ```sh
 whisper-station server install|status|start|uninstall
-whisper-station model list|status|download|remove
+whisper-station model list|status|download|remove|use
 ```
 
 `/health` shows the loaded model and device; the server unloads itself after 30 minutes of
@@ -201,13 +214,14 @@ changed there. A fallback for any session: bind a key to `whisper-station toggle
 
 `toggle`, `start`, `stop`, `cancel`, `repaste`, `settings`, `status`, `transcribe FILE`,
 `doctor`, `config`, `log`, `autostart on|off|status`, `server install|status|start|uninstall`,
-`model list|status|download|remove`, `systemd install|enable|disable|status`,
+`model list|status|download|remove|use`, `systemd install|enable|disable|status`,
 `service status|start`, `quit`, `daemon`.
 
 - `repaste` and the tray item "Вставить последний текст" re-insert the last dictation.
 - `server install` sets up the Whisper server environment (venv + faster-whisper),
-  `model download` fetches a model from HuggingFace (including `tinyasr-en-ru-uk`), and
-  `model list` shows models of both engines; downloads ask for confirmation (`--yes`).
+  `model use` selects the engine and model, `model download` fetches a model from
+  HuggingFace (including `tinyasr-en-ru-uk`), and `model list` shows models of both
+  engines; downloads ask for confirmation (`--yes`).
 - `systemd enable` runs the app through a user unit with restart; autostart is disabled then.
 - `autostart on` enables exactly one mechanism: the systemd user unit when installed,
   otherwise `~/.config/autostart/whisper-station.desktop`. Two copies never start.

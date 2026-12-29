@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Установка whisper-station на CachyOS/Arch: зависимости, пакет, сервер, модель.
 #
-#   ./install.sh                 # всё по умолчанию: CUDA если есть, модель по устройству
-#   ./install.sh --cpu           # без CUDA, модель small
-#   ./install.sh --model small   # конкретная модель
+#   ./install.sh                 # GPU — Whisper, CPU — tinyasr (по умолчанию)
+#   ./install.sh --cpu           # без CUDA; новая установка возьмёт tinyasr
+#   ./install.sh --model small   # явная модель (small или tinyasr-en-ru-uk)
 #   ./install.sh --dry-run       # только показать план (macOS/Linux)
 #   ./install.sh --autostart     # включить автозапуск при обновлении
 #   ./install.sh --no-autostart  # сохранить текущее состояние автозапуска
@@ -67,7 +67,7 @@ if [ "$DRY_RUN" = yes ]; then
    CachyOS/Arch: проверить и установить недостающие зависимости (pacman)
    Собрать пакет из этой версии (makepkg, нужен rust для tinyasr-сервера)
    Остановить демон и установить пакет (pacman -U)
-   Проверить окружение faster-whisper и наличие модели, установить недостающее
+   Для CPU-машины выбрать tinyasr (без venv), для GPU — Whisper; проверить модель
    Сохранить настройки и модели; восстановить активный user-юнит systemd
    Настроить автозапуск при новой установке или с --autostart
    Запустить whisper-station doctor
@@ -155,30 +155,49 @@ else
     sudo pacman -U --noconfirm "$pkg"
 fi
 
-# --- 3. окружение сервера ----------------------------------------------
-say "Окружение сервера (faster-whisper)"
-if [ "$("$WS" server status | json_field installed)" = "True" ]; then
-    if [ "$CUDA" = yes ] && [ "$("$WS" server status | json_field cuda)" != "True" ]; then
+# --- 3. движок и модель ------------------------------------------------
+CONFIG_PATH=$("$WS" config | sed -n '1p')
+HAS_CONFIG=no
+[ -f "$CONFIG_PATH" ] && HAS_CONFIG=yes
+if [ -n "$MODEL" ]; then
+    case "$MODEL" in
+        tinyasr-*) ENGINE=tinyasr ;;
+        *) ENGINE=whisper ;;
+    esac
+elif [ "$HAS_CONFIG" = yes ]; then
+    ENGINE=$("$WS" model status | json_field engine)
+    MODEL=$("$WS" model status | json_field configured)
+elif [ "$CUDA" = yes ]; then
+    ENGINE=whisper
+    MODEL=large-v3-turbo
+else
+    # На CPU-машине по умолчанию лёгкий tinyasr: без venv и 40 МБ модели.
+    ENGINE=tinyasr
+    MODEL=tinyasr-en-ru-uk
+fi
+say "Движок $ENGINE, модель $MODEL"
+
+# --- 4. окружение сервера ----------------------------------------------
+if [ "$ENGINE" = tinyasr ]; then
+    say "Окружение сервера (tinyasr)"
+    echo "   не нужно: нативный tinyasr-сервер входит в пакет"
+else
+    say "Окружение сервера (faster-whisper)"
+    if [ "$("$WS" server status | json_field installed)" = "True" ]; then
+        if [ "$CUDA" = yes ] && [ "$("$WS" server status | json_field cuda)" != "True" ]; then
+            "$WS" server install --cuda
+        else
+            echo "   уже установлено"
+        fi
+    elif [ "$CUDA" = yes ]; then
         "$WS" server install --cuda
     else
-        echo "   уже установлено"
+        "$WS" server install
     fi
-elif [ "$CUDA" = yes ]; then
-    "$WS" server install --cuda
-else
-    "$WS" server install
 fi
 
-# --- 4. модель ----------------------------------------------------------
-if [ -z "$MODEL" ]; then
-    if [ -n "$installed" ]; then
-        MODEL=$("$WS" model status | json_field configured)
-    elif [ "$CUDA" = yes ]; then
-        MODEL=large-v3-turbo
-    else
-        MODEL=small
-    fi
-fi
+# --- 5. модель ----------------------------------------------------------
+"$WS" model use --name "$MODEL"
 say "Модель $MODEL"
 if model_installed; then
     echo "   уже скачана"
@@ -186,13 +205,13 @@ else
     "$WS" model download --name "$MODEL" --yes
 fi
 
-# --- 5. автозапуск ------------------------------------------------------
+# --- 6. автозапуск ------------------------------------------------------
 if [ "$AUTOSTART" = yes ]; then
     say "Автозапуск при входе"
     "$WS" autostart on
 fi
 
-# --- 6. проверка --------------------------------------------------------
+# --- 7. проверка --------------------------------------------------------
 say "Проверка окружения"
 if [ "$restore_unit" = yes ]; then
     trap - EXIT

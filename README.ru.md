@@ -5,7 +5,7 @@
 Локальная диктовка для KDE Plasma 6 на Wayland: глобальный хоткей → микрофон → локальная
 модель распознавания (Whisper или tinyasr) → текст в активном окне. Без облака и телеметрии: сеть только на `127.0.0.1`.
 
-**Статус:** 0.5.0, публикуется как инструмент для **CachyOS/Arch + KDE Plasma 6 + Wayland**.
+**Статус:** 0.5.1, публикуется как инструмент для **CachyOS/Arch + KDE Plasma 6 + Wayland**.
 Другие дистрибутивы и GNOME/Hyprland не проверялись; X11 не поддерживается.
 
 ![HUD во время записи](docs/screenshot-hud.png)
@@ -35,9 +35,9 @@
 - `pipewire` и `pipewire-audio` (`pw-record`/`pw-play`; `parec` из `libpulse` — запасной
   вариант), `wl-clipboard`, `libnotify`;
 - `ydotool` и доступ к `/dev/uinput` — для вставки через `Ctrl+V` (на CachyOS ACL уже есть);
-- сервер распознавания ставит само приложение в отдельное окружение, модель качается по
-  требованию. Интернет нужен только этим двум шагам. Для сборки пакета нужен `rust`
-  (tinyasr-сервер собирается из вендоренного исходника).
+- tinyasr-сервер входит в пакет и отдельного окружения не требует; для Whisper
+  приложение ставит venv с faster-whisper. Модели скачиваются по явной команде
+  (tinyasr — напрямую с HuggingFace). Для сборки пакета нужен `rust`.
 
 Готовность проверить одной командой: `bin/whisper-station doctor`.
 
@@ -46,16 +46,17 @@
 ### Одной командой
 
 ```sh
-git clone --branch v0.5.0 --single-branch https://github.com/anton2901/whisper-station.git whisper-station
+git clone --branch v0.5.1 --single-branch https://github.com/anton2901/whisper-station.git whisper-station
 cd whisper-station
 ./install.sh
 ```
 
-Скрипт идемпотентен: ставит зависимости, собирает и устанавливает пакет, ставит окружение
-сервера (с CUDA, если есть NVIDIA), скачивает подходящую модель (`large-v3-turbo` для GPU,
-`small` для CPU), включает автозапуск при первой установке и в конце запускает `doctor`. Ничего не меняя,
-посмотреть план: `./install.sh --dry-run`. Варианты: `--cpu`, `--model medium`,
-`--autostart`, `--no-autostart`, `-y`.
+Скрипт идемпотентен: ставит зависимости, собирает и устанавливает пакет и скачивает
+подходящую модель. На **CPU-машине новая установка выбирает tinyasr** (`tinyasr-en-ru-uk`,
+~40 МБ) и не ставит окружение faster-whisper; на машине с NVIDIA — Whisper
+(`large-v3-turbo` + CUDA). Существующий конфиг сохраняет выбранный движок. В конце
+запускается `doctor`. Ничего не меняя, посмотреть план: `./install.sh --dry-run`.
+Варианты: `--cpu`, `--model medium`, `--autostart`, `--no-autostart`, `-y`.
 
 Обновление и откат описаны в [инструкции по релизам](docs/RELEASE.md). Выберите опубликованный тег, настройки и модели останутся в пользовательских каталогах.
 
@@ -70,20 +71,25 @@ sudo pacman -U whisper-station-*.pkg.tar.zst
 ```
 
 Пакет кладёт код в `/usr/lib/whisper-station`, обёртку — в `/usr/bin/whisper-station`,
-`.desktop` и иконку — в `/usr/share`. Дальше — сервер и модель:
+`.desktop` и иконку — в `/usr/share`. Дальше выберите движок и скачайте модель:
 
 ```sh
+# CPU: tinyasr, без venv
+whisper-station model use --name tinyasr-en-ru-uk
+whisper-station model download --name tinyasr-en-ru-uk --yes
+
+# Whisper (CPU или CUDA): отдельное окружение
 whisper-station server install                     # venv + faster-whisper, ~2 минуты
-# для NVIDIA добавьте CUDA-библиотеки (иначе будет CPU):
-whisper-station server install --cuda              # ~1.4 ГБ колёс cuBLAS/cuDNN
-whisper-station model download --name small --yes   # 0.5 ГБ; для GPU — large-v3-turbo
+whisper-station server install --cuda              # для NVIDIA, ~1.4 ГБ колёс
+whisper-station model use --name small             # для GPU — large-v3-turbo
+whisper-station model download --name small --yes
+
 whisper-station doctor
 whisper-station                                     # демон (трей)
 whisper-station autostart on                        # автозапуск при входе
 ```
 
-Модель можно не качать заранее: при первом распознавании сервер скачает её сам. Отдельная
-команда нужна, чтобы видеть прогресс и выбрать размер осознанно.
+Модель скачивается только явной командой (или установкой) — сервер сам её не качает.
 
 ## Как пользоваться
 
@@ -100,15 +106,17 @@ whisper-station autostart on                        # автозапуск пр�
   Отпускание короче 0.35 с считается случайным тапом и просто отменяется.
 
 Живой предпросмотр (включён по умолчанию): пока идёт запись, распознанный текст бегущей
-строкой показывается в HUD, но в окно попадает только после остановки. Выключить — галочка
+строкой показывается в HUD, но в окно попадает только после остановки. Для tinyasr это
+потоковая сессия на сервере, для Whisper — периодические WAV-запросы. Выключить — галочка
 в настройках или `[preview] live = false`.
 
 В терминалах вставка — **Ctrl+Shift+V**, а не Ctrl+V: переключите «Сочетание вставки» в
 настройках, когда диктуете в консоль. Буфер по умолчанию **не восстанавливается**, поэтому
 если вставка не сработала, продиктованный текст остаётся в буфере — его можно вставить вручную.
 
-Если сервер не запущен, приложение поднимет свой (`server install` → venv), дождётся
-`/health` и погасит его при выходе. Чужой сервер на порту не убивается и переиспользуется.
+Если сервер не запущен, приложение поднимет свой (для tinyasr — бинарник из пакета, для
+Whisper — venv), дождётся `/health` и погасит его при выходе. Чужой сервер на порту не
+убивается и переиспользуется, но только если он того же движка.
 
 ## Модель и сервер
 
@@ -120,14 +128,14 @@ engine = "whisper" # whisper или tinyasr
 name = "small"     # для whisper: tiny, base, small, medium, large-v3-turbo, large-v3
 device = "auto"    # auto: CUDA, если видна, иначе CPU (только whisper)
 compute = "auto"   # auto: float16 на GPU, int8 на CPU (только whisper)
-threads = 0        # 0 — авто (ядра минус два)
+threads = 0        # 0 — авто: физические ядра для tinyasr, ядра минус два для Whisper
 ```
 
 | Модель | Размер | Для кого |
 |---|---|---|
 | `tiny` | 75 МБ | черновики, слабый ноутбук |
 | `base` | 145 МБ | простая речь |
-| `small` | 0.5 ГБ | **по умолчанию для CPU** |
+| `small` | 0.5 ГБ | разумный выбор для CPU-Whisper |
 | `medium` | 1.5 ГБ | сильный CPU, качество выше |
 | `large-v3-turbo` | 1.6 ГБ | **по умолчанию для GPU** |
 | `large-v3` | 3.1 ГБ | максимум качества, нужна память |
@@ -139,11 +147,14 @@ threads = 0        # 0 — авто (ядра минус два)
 устройство/`compute` из секции `[model]`; `threads` задаёт число потоков CPU. Сервер
 `/usr/lib/whisper-station/tinyasr-server` входит в пакет (из репозитория собирается
 командой `make tinyasr`) и отдаёт тот же OpenAI-совместимый API, поэтому HUD,
-предпросмотр и вставка работают без изменений. По умолчанию tinyasr слушает отдельный
-порт `127.0.0.1:8766`: на 8765 может уже работать общий Whisper-сервер. Если на порту
-отвечает сервер другого движка, приложение скажет об этом и не станет его переиспользовать.
+предпросмотр и вставка работают без изменений. Живой предпросмотр использует потоковый
+API tinyasr (`/v1/audio/stream`), а не повторные запросы по 8 секунд. По умолчанию
+tinyasr слушает отдельный порт `127.0.0.1:8766`: на 8765 может уже работать общий
+Whisper-сервер. Если на порту отвечает сервер другого движка, приложение скажет об этом
+и не станет его переиспользовать.
 
 ```sh
+whisper-station model use --name tinyasr-en-ru-uk
 whisper-station model download --name tinyasr-en-ru-uk --yes
 ```
 
@@ -167,11 +178,12 @@ whisper-station model download --name tinyasr-en-ru-uk --yes
 падает: при старте делает пробный прогон, уходит на CPU и пишет причину в `/health`
 (`fallback`).
 
-Сервер — свой, в `~/.local/share/whisper-station/server-venv`:
+Сервер Whisper — свой, в `~/.local/share/whisper-station/server-venv`; tinyasr-сервер
+становится рядом с пакетом и venv не требует:
 
 ```sh
 whisper-station server install|status|start|uninstall
-whisper-station model list|status|download|remove
+whisper-station model list|status|download|remove|use
 ```
 
 `/health` показывает загруженную модель и устройство, сервер сам выгружается после 30 минут
@@ -198,12 +210,13 @@ whisper-station model list|status|download|remove
 
 `toggle`, `start`, `stop`, `cancel`, `repaste`, `settings`, `status`, `transcribe FILE`,
 `doctor`, `config`, `log`, `autostart on|off|status`, `server install|status|start|uninstall`,
-`model list|status|download|remove`, `systemd install|enable|disable|status`,
+`model list|status|download|remove|use`, `systemd install|enable|disable|status`,
 `service status|start`, `quit`, `daemon`.
 
 - `repaste` и пункт трея «Вставить последний текст» — повторная вставка последней диктовки.
-- `server install` — окружение Whisper-сервера (venv + faster-whisper), `model download` — модель
-  (в том числе `tinyasr-en-ru-uk`), `model list` показывает модели обоих движков;
+- `server install` — окружение Whisper-сервера (venv + faster-whisper), `model use` —
+  выбор движка и модели, `model download` — модель (в том числе `tinyasr-en-ru-uk`),
+  `model list` показывает модели обоих движков;
   из HuggingFace; обе команды спрашивают подтверждение (`--yes`).
 - `systemd enable` — запуск через user-юнит с автоперезапуском; autostart при этом отключается.
 - `autostart on` включает ровно один способ: если установлен user-юнит systemd — его,

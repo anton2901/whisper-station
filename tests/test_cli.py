@@ -143,6 +143,32 @@ class ModelCommandTest(unittest.TestCase):
             )
         self.assertEqual(code, 1)
 
+    def test_model_use_switches_engine_and_port(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "whisper-station" / "config.toml"
+            with mock.patch.object(cli.paths, "config_file", return_value=cfg_path):
+                with mock.patch("builtins.print") as printed:
+                    code = cli.cmd_model(
+                        argparse.Namespace(action="use", name="tinyasr-en-ru-uk"),
+                        Config(model_engine="whisper"),
+                    )
+                    self.assertEqual(code, 0)
+                    from whisper_station import config as cfgmod
+
+                    saved = cfgmod.load(cfg_path)
+        self.assertEqual(saved.model_engine, "tinyasr")
+        self.assertEqual(saved.model_name, "tinyasr-en-ru-uk")
+        self.assertEqual(saved.server_url, cfgmod.TINYASR_SERVER_URL)
+        self.assertIn("tinyasr", str(printed.call_args.args[0]))
+
+    def test_model_use_rejects_unknown(self) -> None:
+        with mock.patch("builtins.print"):
+            code = cli.cmd_model(
+                argparse.Namespace(action="use", name="nope"),
+                Config(),
+            )
+        self.assertEqual(code, 1)
+
     def test_tinyasr_repo_override_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.dict("os.environ", {"WHISPER_STATION_MODELS": tmp}):

@@ -10,6 +10,7 @@ import json
 import logging
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from .config import Config, is_loopback_url
 log = logging.getLogger(__name__)
 
 ENDPOINT = "/v1/audio/transcriptions"
+STREAM_ENDPOINT = "/v1/audio/stream"
 # Подсказка модели (Whisper initial_prompt) из словаря: не больше 20 терминов,
 # иначе промпт начинает влиять на текст сильнее самой речи.
 PROMPT_MAX_WORDS = 20
@@ -182,3 +184,62 @@ def transcribe(
 
     assert last_error is not None
     raise last_error
+
+
+def stream_audio(
+    pcm: bytes,
+    cfg: Config,
+    session: str,
+    *,
+    finish: bool = False,
+    cancel: bool = False,
+    timeout: float = 15.0,
+) -> str:
+    """Отправить кусок PCM16 в живую сессию tinyasr и вернуть текущий текст.
+
+    Сессия живёт на сервере: первый запрос с новым `session` создаёт её,
+    последующие дописывают аудио; `finish` или `cancel` освобождают ресурсы.
+    """
+    if not is_loopback_url(cfg.server_url):
+        raise SttError(f"Адрес {cfg.server_url} не локальный — отправка запрещена")
+    query: dict[str, str] = {"session": session}
+    if cancel:
+        query["cancel"] = "1"
+    else:
+        query["language"] = cfg.language
+        if finish:
+            query["finish"] = "1"
+        hint = dictionary_prompt(cfg.dictionary_words)
+        if hint:
+            query["prompt"] = hint
+    url = (
+        cfg.server_url.rstrip("/")
+        + STREAM_ENDPOINT
+        + "?"
+        + urllib.parse.urlencode(query)
+    )
+    request = urllib.request.Request(
+        url,
+        data=pcm,
+        headers={"Content-Type": "application/octet-stream"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - loopback only
+            payload = response.read()
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", errors="replace").strip()[:300]
+        except Exception:  # noqa: BLE001 - диагностика не должна падать
+            pass
+        raise SttError(f"Сервер ответил HTTP {exc.code}: {detail or exc.reason}") from exc
+    except urllib.error.URLError as exc:
+        reason = getattr(exc, "reason", exc)
+        raise ServerUnavailable(
+            f"Сервер распознавания не отвечает ({reason}). "
+            "Проверьте сервис и адрес в настройках."
+        ) from exc
+    except (TimeoutError, OSError) as exc:
+        raise SttError(f"Ошибка связи с сервером: {exc}") from exc
+    return _parse(payload)

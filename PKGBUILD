@@ -1,6 +1,6 @@
 # Maintainer: av <av@localhost>
 pkgname=whisper-station
-pkgver=0.5.0
+pkgver=0.5.1
 pkgrel=1
 pkgdesc="Локальная диктовка для KDE Plasma 6 / Wayland: хоткей, HUD, вставка текста"
 arch=('x86_64' 'aarch64')

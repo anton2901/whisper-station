@@ -113,17 +113,19 @@ class ModelsTest(unittest.TestCase):
         self.assertIn("owner/repo", script)
         self.assertIn("/tmp/models", script)
 
-    def test_download_script_unpacks_tinyasr_files(self) -> None:
+    def test_tinyasr_download_script_uses_direct_urls(self) -> None:
         files = (
             ("models/en-ru-uk.tzf.gz", "model.tzf"),
             ("models/silero_vad.onnx.gz", "silero_vad.onnx"),
         )
-        script = models.download_script("TelegramMessenger/TinyASR", Path("/tmp/m"), files)
-        self.assertIn("allow_patterns", script)
+        script = models.tinyasr_download_script(
+            "TelegramMessenger/TinyASR", Path("/tmp/m"), files
+        )
+        self.assertIn("urllib.request", script)
+        self.assertIn("huggingface.co", script)
         self.assertIn("gzip.open", script)
         self.assertIn("model.tzf", script)
-        self.assertNotIn("snapshot_download(repo_id='TelegramMessenger/TinyASR', "
-                         "local_dir='/tmp/m')\n", script)
+        self.assertNotIn("huggingface_hub", script)
 
     def test_download_tinyasr_target(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -135,9 +137,10 @@ class ModelsTest(unittest.TestCase):
                 (target / "tinylid.bin").write_bytes(b"x")
                 return 0
 
-            with mock.patch.object(models, "python_with_hub", return_value=Path("/bin/true")):
+            with mock.patch.object(models, "python_with_hub") as hub:
                 with mock.patch.object(models, "_run_download", side_effect=fake_run) as run:
                     code = models.download("tinyasr-en-ru-uk", target=target)
+        hub.assert_not_called()
         self.assertEqual(code, 0)
         self.assertIn("gzip.open", run.call_args.args[0][-1])
         self.assertIsNone(run.call_args.args[1])

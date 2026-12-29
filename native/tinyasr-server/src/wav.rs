@@ -1,5 +1,16 @@
 //! Проверка и декодирование WAV 16 кГц, моно, PCM16.
 
+/// Сырой PCM16 (little-endian) → float32 в [-1, 1]; живой поток присылает его без WAV.
+pub fn pcm16_to_f32(data: &[u8]) -> Result<Vec<f32>, String> {
+    if data.len() % 2 != 0 {
+        return Err("нечётный размер PCM16".into());
+    }
+    Ok(data
+        .chunks_exact(2)
+        .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32_768.0)
+        .collect())
+}
+
 pub struct WavAudio {
     pub pcm: Vec<f32>,
     #[allow(dead_code)]
@@ -47,10 +58,7 @@ pub fn parse_wav(data: &[u8]) -> Result<WavAudio, String> {
     if raw.len() % 2 != 0 {
         return Err("не WAV: нечётный размер PCM".into());
     }
-    let pcm = raw
-        .chunks_exact(2)
-        .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32_768.0)
-        .collect::<Vec<f32>>();
+    let pcm = pcm16_to_f32(raw)?;
     let duration = pcm.len() as f64 / 16_000.0;
     Ok(WavAudio { pcm, duration })
 }

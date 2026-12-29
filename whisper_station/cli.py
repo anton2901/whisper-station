@@ -15,7 +15,15 @@ from . import APP_NAME, APP_TITLE, __version__
 from . import autostart as autostart_mod
 from . import paths
 from . import ipc
-from .config import DEFAULT_HOTKEY, Config, dumps, load, save
+from .config import (
+    DEFAULT_HOTKEY,
+    DEFAULT_SERVER_URL,
+    TINYASR_SERVER_URL,
+    Config,
+    dumps,
+    load,
+    save,
+)
 from .logsetup import configure as configure_logging
 from .recorder import available_backends, looks_like_wav
 from .service import ServerManager, ServerStatus, health
@@ -243,6 +251,23 @@ def cmd_config(args: argparse.Namespace, cfg: Config) -> int:
 
 def cmd_model(args: argparse.Namespace, cfg: Config) -> int:
     from . import catalog, models, server_env, tinyasr
+
+    if args.action == "use":
+        name = (args.name or cfg.model_name).strip()
+        info = catalog.get(name)
+        if info is None:
+            print(f"{APP_NAME}: неизвестная модель {name!r}", file=sys.stderr)
+            return 1
+        url = cfg.server_url
+        if info.engine == "tinyasr" and url == DEFAULT_SERVER_URL:
+            url = TINYASR_SERVER_URL
+        elif info.engine == "whisper" and url == TINYASR_SERVER_URL:
+            url = DEFAULT_SERVER_URL
+        chosen = cfg.with_changes(model_engine=info.engine, model_name=name, server_url=url)
+        if chosen != cfg or not paths.config_file().is_file():
+            save(chosen, paths.config_file())
+        print(f"движок: {info.engine}, модель: {name}, адрес: {url}")
+        return 0
 
     if args.action == "list":
         installed = set(models.installed_names())
@@ -550,7 +575,9 @@ def build_parser() -> argparse.ArgumentParser:
     model_parser = sub.add_parser(
         "model", help="модель распознавания: каталог, скачивание, удаление"
     )
-    model_parser.add_argument("action", choices=("list", "status", "download", "remove"))
+    model_parser.add_argument(
+        "action", choices=("list", "status", "download", "remove", "use")
+    )
     model_parser.add_argument("--name", help="имя модели из каталога")
     model_parser.add_argument("--repo", help="свой репозиторий HuggingFace")
     model_parser.add_argument(

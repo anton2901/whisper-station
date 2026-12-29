@@ -20,13 +20,13 @@ GitHub — источник исходников и пакетов. Разраб
 Пример первого запуска и последующего обновления (заменить тег на нужный):
 
 ```sh
-git clone --branch v0.5.0 --single-branch https://github.com/anton2901/whisper-station.git ws-install
+git clone --branch v0.5.1 --single-branch https://github.com/anton2901/whisper-station.git ws-install
 cd ws-install
 ./install.sh --dry-run
 ./install.sh
 # При следующем обновлении:
 test -z "$(git status --porcelain)" && git fetch origin --tags && \
-    git checkout --detach v0.5.1 && ./install.sh --dry-run && ./install.sh
+    git checkout --detach v0.5.2 && ./install.sh --dry-run && ./install.sh
 whisper-station doctor
 ```
 
